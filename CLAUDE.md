@@ -127,9 +127,16 @@ See `DEPLOYMENT.md` for the full posture, including what is deliberately not cov
 
 ## Known dependency advisory
 
-`npm audit` reports 3 highs from `deepmerge-ts` inside `@prisma/config`, which is a
-dependency of the **Prisma CLI** (`prisma`, a devDependency). `@prisma/client`, the
-runtime package, is unaffected, and `npm ci --omit=dev` on the server does not install
-it. npm's suggested fix is a downgrade to Prisma 6.12; don't take it. Note also that
+`npm audit` reports 3 highs from `deepmerge-ts` inside `@prisma/config`, a dependency
+of the **Prisma CLI** (`prisma`, a devDependency). `@prisma/client` — the package the
+running server actually uses — is unaffected.
+
+The CLI *is* installed on the production box, because `db:deploy`, `db:seed` and
+`bootstrap:admin` need it and `tsx`. That is fine: the advisory is stack exhaustion
+while merging recursive objects when parsing a Prisma config file, so exploiting it
+requires already being able to write files on the server. It is not reachable from an
+HTTP request and is not in the request path at all.
+
+npm's suggested fix is a downgrade to Prisma 6.12; don't take it. Note also that
 Prisma's `latest` dist-tag currently points at an `8.0.0-rc`, which is why `prisma` and
 `@prisma/client` are pinned to `^7.10.0`.

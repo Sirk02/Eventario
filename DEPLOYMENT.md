@@ -44,8 +44,41 @@ GO
 alguna vez se ve comprometida, el resto de las bases del servidor quedan fuera de
 alcance.
 
-Confirmá que SQL Server acepta conexiones TCP en el puerto 1433 (SQL Server
-Configuration Manager → Protocolos → TCP/IP → Habilitado).
+### Habilitar autenticación de SQL Server
+
+La aplicación se conecta con usuario y contraseña, así que la instancia tiene que
+aceptar autenticación de SQL Server. Muchas instalaciones quedan solo en modo Windows
+y entonces el login de arriba existe pero **no puede conectarse**.
+
+En SSMS: clic derecho sobre el servidor → **Propiedades** → **Seguridad** →
+**Autenticación de servidor** → elegí **Modo de autenticación de SQL Server y de
+Windows** → Aceptar.
+
+Ese cambio **requiere reiniciar el servicio de SQL Server**:
+
+```powershell
+Restart-Service -Name 'MSSQLSERVER' -Force        # instancia por defecto
+# Restart-Service -Name 'MSSQL$SQLEXPRESS' -Force # instancia nombrada
+```
+
+### Habilitar TCP/IP
+
+Abrí **SQL Server Configuration Manager** → Configuración de red de SQL Server →
+Protocolos de \<TU_INSTANCIA\> → **TCP/IP** → Habilitado. En Propiedades → Direcciones IP →
+`IPAll`, confirmá que **Puerto TCP** sea `1433`. Reiniciá el servicio otra vez si lo
+cambiaste.
+
+Si usás una instancia nombrada (por ejemplo `SQLEXPRESS`), arrancá también el servicio
+**SQL Server Browser**, o usá la variante de `DATABASE_URL` con `instanceName=`.
+
+### Probar la conexión antes de seguir
+
+```powershell
+sqlcmd -S localhost -U eventario_app -P "LA_QUE_PUSISTE" -d eventario -Q "SELECT 1"
+```
+
+Si esto no devuelve `1`, la aplicación tampoco va a poder conectarse. Resolvelo acá
+antes de continuar: es mucho más fácil de diagnosticar que a través del servicio.
 
 ---
 
@@ -55,7 +88,7 @@ Configuration Manager → Protocolos → TCP/IP → Habilitado).
 # Copiá el código a, por ejemplo, C:\Apps\Eventario
 cd C:\Apps\Eventario
 
-npm ci --omit=dev     # solo dependencias de producción
+npm ci                # instalación completa, incluidas dependencias de desarrollo
 npm run db:generate   # genera el cliente Prisma
 ```
 
@@ -72,9 +105,11 @@ COOKIE_SECURE="false"
 LOG_LEVEL="info"
 ```
 
-> `npm ci --omit=dev` no instala el CLI de Prisma. Para correr migraciones necesitás
-> las dependencias de desarrollo: usá `npm ci` la primera vez, migrá, y después podés
-> podar con `npm prune --omit=dev`.
+> **Instalación completa, no `--omit=dev`.** Tres tareas que vas a necesitar en este
+> servidor dependen de paquetes de desarrollo: `db:deploy` y `db:generate` usan el CLI
+> de Prisma, y `db:seed` y `bootstrap:admin` corren con `tsx`. Como cada actualización
+> con cambios de esquema vuelve a necesitar migraciones, conviene dejarlas instaladas
+> en lugar de podarlas y reinstalarlas cada vez.
 
 ---
 
@@ -206,6 +241,11 @@ nssm start Eventario
 - **La conexión a SQL Server usa `trustServerCertificate=true`.** Es correcto mientras
   la base esté en `localhost` — la conexión no sale de la máquina. Si movés la base a
   otro equipo, quitá esa opción e instalá un certificado real.
+- **`npm audit` reporta 3 vulnerabilidades altas** en `deepmerge-ts`, dependencia del
+  CLI de Prisma. No están en el código que corre al atender peticiones: se explotan al
+  parsear un archivo de configuración, lo que exige poder escribir archivos en el
+  servidor. Se dejan sin corregir porque el "arreglo" que sugiere npm es bajar Prisma a
+  una versión anterior.
 
 ---
 
