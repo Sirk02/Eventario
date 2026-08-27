@@ -12,11 +12,12 @@ Verificado con `scripts/check-server.ps1`:
 
 | Componente | Estado | Puerto |
 |---|---|---|
-| Apache (XAMPP) | corriendo | 80, 443 |
-| MariaDB 10.4.25 (XAMPP) | corriendo | 3306 |
-| Instalaciones de XAMPP | **más de una** — verificar cuál está viva | — |
-| Node.js | v22.17.0 instalado | — |
-| SQL Server | **no existe en esta máquina** | — |
+| Apache 2.4 (XAMPP) | servicio de Windows, automático | 80, 443 |
+| MariaDB 10.4.32 (XAMPP) | servicio de Windows `mysql`, automático | 3306 |
+| Node.js | v22.17.0 | — |
+| PM2 | corriendo, gestiona `turnos-backend` | 3001 |
+| Instalación viva | **`C:\xampp1`** (no `C:\xampp`, que es un archivo de 2024) | — |
+| SQL Server | no existe en esta máquina | — |
 | Puerto 4000 | libre | — |
 
 Eventario usa el 4000, así que no choca con Apache ni con MariaDB.
@@ -35,35 +36,32 @@ Eventario usa el 4000, así que no choca con Apache ni con MariaDB.
 |---|---|---|
 | Node.js | 20.11+ | Ya instalado (v22.17.0) |
 | MariaDB | 10.2.1+ | Ya instalado con XAMPP (10.4.25) |
-| NSSM | 2.24+ | [nssm.cc/download](https://nssm.cc/download) — para correr como servicio |
+| PM2 | ya instalado | Ya gestiona `turnos-backend`; Eventario usa el mismo |
 
 ---
 
 ## 2. Preparar la base de datos
 
-### Primero: averiguá cuál instalación de XAMPP está viva
+### La instalación viva es `C:\xampp1`
 
-Esta máquina tiene **más de una instalación de XAMPP** (`C:\xampp`, `C:\xampp1`, …).
-Solo una puede ocupar el puerto 3306, y trabajar sobre la copia dormida no sirve de
-nada — ni para configurar, ni para respaldar, ni para reparar.
-
-```powershell
-Get-CimInstance Win32_Process -Filter "name='mysqld.exe'" |
-  Select-Object ProcessId, ExecutablePath
-```
-
-El `ExecutablePath` que devuelve es la instalación real. Anotá su carpeta `bin`:
-en el resto de esta guía aparece como `<XAMPP>\mysql\bin`, y hay que reemplazarla por
-la que corresponda. El script de respaldo la recibe como parámetro:
+Esta máquina tiene dos instalaciones de XAMPP. La que sirve al casino es
+**`C:\xampp1`**; `C:\xampp` contiene datos de agosto de 2024 y no debe tocarse.
+Confirmalo en cualquier momento con:
 
 ```powershell
-.\scripts\backup-database.ps1 -MysqlBinPath "C:\xampp1\mysql\bin"
+Get-CimInstance Win32_Service -Filter "Name='mysql'" | Select-Object PathName
 ```
+
+Debe decir `C:\xampp1\mysql\bin\mysqld.exe --defaults-file=c:\xampp1\mysql\bin\my.ini`.
+
+> **Nunca arranques `mysqld` a mano sin `--defaults-file`.** En agosto de 2026 eso
+> levantó el servidor sobre los datos de 2024 y costó varias horas de diagnóstico.
+> Usá siempre el servicio: `Restart-Service mysql`.
 
 ### Crear la base y el usuario
 
 Abrí phpMyAdmin (`http://localhost/phpmyadmin`) o la consola
-`<XAMPP>\mysql\bin\mysql.exe -u root -p` y ejecutá esto **una sola vez**:
+`C:\xampp1\mysql\bin\mysql.exe -u root -p` y ejecutá esto **una sola vez**:
 
 ```sql
 CREATE DATABASE eventario
@@ -86,7 +84,7 @@ Dos cosas que importan:
 Probá la conexión antes de seguir:
 
 ```powershell
-<XAMPP>\mysql\bin\mysql.exe -u eventario_app -p -D eventario -e "SELECT 1;"
+C:\xampp1\mysql\bin\mysql.exe -u eventario_app -p -D eventario -e "SELECT 1;"
 ```
 
 ---
@@ -146,32 +144,36 @@ npm run bootstrap:admin
 
 ---
 
-## 5. Compilar e instalar el servicio
+## 5. Compilar y arrancar con PM2
 
 ```powershell
 npm run build
-.\scripts\install-service.ps1 -AppRoot "C:\Apps\Eventario"
+pm2.cmd start ecosystem.config.cjs
+pm2.cmd save
 ```
 
-Configura arranque automático, reinicio ante fallos, apagado ordenado (15 s para
-terminar las peticiones en curso) y logs rotativos en `.\logs\`.
+`pm2 save` es obligatorio: la tarea programada **PM2 Resurrect** restaura lo que haya
+guardado, así que sin ese paso Eventario no vuelve después de un reinicio.
 
 ```powershell
-nssm status Eventario
+pm2.cmd list
+pm2.cmd logs eventario --lines 20 --nostream
 curl http://localhost:4000/api/health
 ```
 
-### MariaDB también debería ser un servicio
+`ecosystem.config.cjs` corre un solo proceso en modo `fork` — nada de cluster, que
+solo multiplicaría conexiones contra la misma MariaDB que atiende al casino. Incluye
+backoff exponencial y un tope de reintentos, para que una base caída no produzca miles
+de reinicios como le pasó a `turnos-backend`.
 
-El diagnóstico mostró que **MariaDB y Apache no están registrados como servicios de
-Windows** — se arrancan desde el panel de XAMPP. Eso significa que después de un
-reinicio del servidor nadie los levanta hasta que alguien abre el panel, y Eventario
-no puede funcionar sin su base de datos.
+Operación diaria:
 
-Registralos desde el panel de control de XAMPP (botón **Config → Service**, o la
-casilla *Svc* junto a cada módulo), ejecutando el panel como administrador.
-
----
+```powershell
+pm2.cmd restart eventario
+pm2.cmd stop eventario
+pm2.cmd logs eventario
+pm2.cmd monit
+```
 
 ## 6. Abrir el puerto en el firewall
 
@@ -208,8 +210,8 @@ Register-ScheduledTask -TaskName "Eventario Backup" `
 suposición, no un respaldo:
 
 ```powershell
-<XAMPP>\mysql\bin\mysql.exe -u root -p -e "CREATE DATABASE eventario_prueba CHARACTER SET utf8mb4;"
-<XAMPP>\mysql\bin\mysql.exe -u root -p eventario_prueba < C:\Backups\Eventario\eventario-20260101-040000.sql
+C:\xampp1\mysql\bin\mysql.exe -u root -p -e "CREATE DATABASE eventario_prueba CHARACTER SET utf8mb4;"
+C:\xampp1\mysql\bin\mysql.exe -u root -p eventario_prueba < C:\Backups\Eventario\eventario-20260101-040000.sql
 ```
 
 Los respaldos se guardan en `C:\Backups\Eventario`, se verifican tras escribirse y se
@@ -222,14 +224,14 @@ disco que la base no protege contra la falla de ese disco.
 
 ```powershell
 cd C:\Apps\Eventario
-nssm stop Eventario
+pm2.cmd stop eventario
 
 git pull
 npm ci
 npm run db:deploy
 npm run build
 
-nssm start Eventario
+pm2.cmd restart eventario
 ```
 
 ---
@@ -297,14 +299,14 @@ Alternativas: **phpMyAdmin** ya viene con XAMPP en `http://localhost/phpmyadmin`
 
 | Síntoma | Dónde mirar |
 |---|---|
-| El servicio no arranca | `logs\eventario-error.log`; casi siempre es `DATABASE_URL` |
+| No arranca | `pm2 logs eventario`; casi siempre es `DATABASE_URL` |
 | "Cannot reach MariaDB" | ¿Está corriendo MariaDB en el panel de XAMPP? ¿Puerto 3306? |
 | Acentos rotos ("Salón") | La base no es utf8mb4; hay que recrearla y recargar |
 | No se puede entrar desde otra PC | Regla de firewall; `HOST` debe ser `0.0.0.0` |
 | La sesión se cierra sola | `SESSION_TTL_HOURS`; `COOKIE_SECURE` debe ser `false` en HTTP |
-| Cambios no aparecen tras actualizar | ¿Corriste `npm run build` y reiniciaste el servicio? |
+| Cambios no aparecen tras actualizar | ¿Corriste `npm run build` y `pm2 restart eventario`? |
 
 ```powershell
-Get-Content .\logs\eventario.log -Tail 50 -Wait
-nssm restart Eventario
+pm2.cmd logs eventario
+pm2.cmd restart eventario
 ```

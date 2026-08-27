@@ -55,8 +55,8 @@ que elige implementaciones concretas es `src/server/container.ts`.
 
 ## Despliegue
 
-Ver **[DEPLOYMENT.md](./DEPLOYMENT.md)** — instalación en el servidor Windows, servicio
-con NSSM, respaldos programados y postura de seguridad.
+Ver **[DEPLOYMENT.md](./DEPLOYMENT.md)** — instalación en el servidor Windows, arranque
+con PM2, respaldos programados y postura de seguridad.
 
 ## Notas técnicas
 

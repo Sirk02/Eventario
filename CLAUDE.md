@@ -146,8 +146,16 @@ sets `@page` margins and forces colour retention. Preserve these when touching l
 
 ## Security posture
 
-The server also runs XAMPP (Apache on 80/443, MariaDB on 3306) for other websites;
-Eventario deliberately uses 4000 to stay clear of it.
+The target server is a **casino** back-office machine; the restaurant is a side
+business. It also runs XAMPP (Apache on 80/443, MariaDB on 3306) serving the casino's
+table-games accounting and a `turnos` app, so Eventario uses port 4000 to stay clear
+and is the lowest-priority workload on that box.
+
+**`C:\xampp1` is the live installation**, not `C:\xampp` (a 2024 archive). Eventario
+runs under **PM2** alongside the existing `turnos-backend`, not as its own Windows
+service — see `ecosystem.config.cjs`. Deliberately single-process `fork` mode:
+cluster workers would each open a connection pool against the database the casino
+floor depends on, for no benefit at this scale.
 
 LAN-only deployment reached by IP, so **HTTP is unencrypted by design**. Consequences
 encoded in the app, which must move together if TLS is ever added:
