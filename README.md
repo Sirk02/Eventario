@@ -8,7 +8,7 @@ por usuario.
 
 ## Arranque rápido (desarrollo)
 
-Necesitás Node 20.11+ y una instancia de SQL Server.
+Necesitás Node 20.11+ y una instancia de MariaDB o MySQL.
 
 ```bash
 npm install
@@ -31,7 +31,8 @@ redirigido. En producción, Express sirve las dos cosas desde un solo puerto.
 | `npm run build` | Compila SPA y servidor a `dist/` |
 | `npm start` | Corre lo compilado |
 | `npm run lint` | Chequeo de tipos (servidor y web) |
-| `npm test` | Corre los tests |
+| `npm test` | Tests unitarios y de API (sin base de datos) |
+| `npm run test:db` | Tests de integración contra una base real |
 | `npm run db:migrate` | Nueva migración en desarrollo |
 | `npm run db:deploy` | Aplica migraciones en producción |
 | `npm run bootstrap:admin` | Crea un administrador |
@@ -59,11 +60,13 @@ con NSSM, respaldos programados y postura de seguridad.
 
 ## Notas técnicas
 
-- **Base de datos:** SQL Server vía Prisma 7 con el driver adapter `mssql`.
+- **Base de datos:** MariaDB vía Prisma 7 con el driver adapter `mariadb`.
+  (XAMPP la llama "MySQL", pero el motor es MariaDB; Prisma usa el mismo provider.)
 - **Fechas y horas** se guardan como texto (`YYYY-MM-DD`, `HH:mm`), no como DATETIME:
   una reserva es un hecho de reloj de pared sobre un salón, y guardarla como instante
   la haría depender de la zona horaria del servidor.
 - **Contraseñas** con `scrypt` de la librería estándar de Node — sin dependencias
   nativas que compilar en Windows.
-- **Reservas** se escriben dentro de transacciones `SERIALIZABLE`, para que dos personas
-  reservando el mismo salón al mismo tiempo no puedan duplicar la reserva.
+- **Reservas** toman un `SELECT ... FOR UPDATE` sobre el rango salón+fecha, para que
+  dos personas reservando el mismo salón al mismo tiempo no puedan duplicar la reserva.
+  Verificado contra MariaDB real con `npm run test:db`.

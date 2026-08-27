@@ -22,13 +22,16 @@ type UserRow = {
   username: string;
   displayName: string;
   passwordHash: string;
-  role: string;
+  role: UserRole;
   active: boolean;
 };
 
-/** `role` is an unconstrained string in SQL Server; the CHECK constraint backs this cast. */
+/**
+ * No cast: `role` is a native MariaDB ENUM, so Prisma already returns the exact union
+ * the contract declares. `schema-contract-guard.ts` fails compilation if they diverge.
+ */
 function toUserRecord(row: UserRow): UserRecord {
-  return { ...row, role: row.role as UserRole };
+  return row;
 }
 
 export class PrismaUserRepository implements UserRepository {

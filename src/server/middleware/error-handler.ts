@@ -28,9 +28,18 @@ export const notFoundHandler: RequestHandler = (_req, res) => {
  */
 export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
   if (isAppError(err)) {
-    // 4xx is the client getting it wrong and is normal traffic; 5xx is ours.
-    const level = err.status >= 500 ? 'error' : 'info';
-    logger[level]({ err, code: err.code, path: req.path }, 'Request failed');
+    if (err.status >= 500) {
+      // Ours. Log everything, stack included.
+      logger.error({ err, code: err.code, path: req.path }, 'Request failed');
+    } else {
+      // Theirs, and entirely routine: a rejected double-booking or an expired
+      // session is the app working. Logging a stack trace for each would bury the
+      // real faults and grow the service log without telling anyone anything.
+      logger.info(
+        { code: err.code, status: err.status, path: req.path, method: req.method },
+        err.message,
+      );
+    }
 
     const body: ErrorBody = {
       error: { code: err.code, message: err.message, ...(err.details && { details: err.details }) },

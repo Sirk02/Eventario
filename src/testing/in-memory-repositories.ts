@@ -50,7 +50,16 @@ export class InMemoryEventRepository implements EventRepository {
       .sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime));
   }
 
-  async findOccupyingRoomOnDate(roomId: string, date: IsoDate): Promise<SchedulableEvent[]> {
+  /**
+   * `forUpdate` is accepted and ignored: a Map cannot take a row lock. Tests that
+   * need to prove the locking behaviour run against a real database, in
+   * src/server/concurrency.integration.test.ts.
+   */
+  async findOccupyingRoomOnDate(
+    roomId: string,
+    date: IsoDate,
+    _options?: { readonly forUpdate?: boolean },
+  ): Promise<SchedulableEvent[]> {
     return [...this.rows.values()]
       .filter((e) => e.roomId === roomId && e.date === date && e.status !== 'Cancelado')
       .map((e) => ({

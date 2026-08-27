@@ -1,19 +1,15 @@
-import { PrismaMssql } from '@prisma/adapter-mssql';
+import { PrismaMariaDb } from '@prisma/adapter-mariadb';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { config } from './config';
-import { logger } from './logger';
 
 /**
  * The single Prisma client for the process.
  *
- * Prisma 7 requires an explicit driver adapter. `PrismaMssql` owns a connection
- * pool over the `mssql` (tedious) driver — one pool for the whole app, which is why
- * this module must never be imported more than once at runtime.
+ * Prisma 7 requires an explicit driver adapter. `PrismaMariaDb` owns a connection
+ * pool over the `mariadb` driver — one pool for the whole app, which is why this
+ * module must never be imported more than once at runtime.
  */
-const adapter = new PrismaMssql(config.DATABASE_URL, {
-  onPoolError: (err) => logger.error({ err }, 'SQL Server pool error'),
-  onConnectionError: (err) => logger.error({ err }, 'SQL Server connection error'),
-});
+const adapter = new PrismaMariaDb(config.DATABASE_URL);
 
 export const prisma = new PrismaClient({ adapter });
 

@@ -105,17 +105,23 @@ $adapters = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
 Write-Host 'Local IPv4 addresses:'
 $adapters | Select-Object IPAddress, InterfaceAlias | Format-Table -AutoSize | Out-String | Write-Host
 
+# RFC1918 private ranges, plus RFC3927 link-local (169.254.x.x). Link-local is what
+# Windows assigns when DHCP fails; it is emphatically NOT a public address, and
+# omitting it here previously produced a false "public IP" warning.
 $private = $adapters | Where-Object {
     $_.IPAddress -like '10.*' -or $_.IPAddress -like '192.168.*' -or
+    $_.IPAddress -like '169.254.*' -or
     $_.IPAddress -match '^172\.(1[6-9]|2[0-9]|3[01])\.'
 }
-if ($private -and -not ($adapters | Where-Object { $_ -notin $private })) {
-    Write-Host 'All addresses are private (RFC1918).' -ForegroundColor Green
+$routable = $adapters | Where-Object { $_ -notin $private }
+if (-not $routable) {
+    Write-Host 'All local addresses are private or link-local.' -ForegroundColor Green
     Write-Host 'The machine is NOT directly on the internet. It could still be reached'
     Write-Host 'through port forwarding on the router - check the router to be certain.'
 } else {
-    Write-Host 'A PUBLIC IP is bound directly to this machine.' -ForegroundColor Red
-    Write-Host 'Anything listening on 0.0.0.0 is potentially reachable from the internet.'
+    Write-Host 'Possibly routable address(es) bound to this machine:' -ForegroundColor Yellow
+    $routable | Select-Object IPAddress, InterfaceAlias | Format-Table -AutoSize | Out-String | Write-Host
+    Write-Host 'The WAN comparison below is the decisive check.'
 }
 
 Write-Host ''

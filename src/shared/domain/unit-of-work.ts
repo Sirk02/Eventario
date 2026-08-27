@@ -11,16 +11,14 @@ export interface RepositoryContext {
  * Runs work atomically.
  *
  * Booking a room is read-then-write: check for conflicts, then insert. Without a
- * transaction two staff members booking the same slot at the same moment can both
- * read "free" and both insert — the exact double-booking the app exists to prevent.
- * `serializable` makes SQL Server take range locks so the second caller blocks and
- * then correctly sees the first booking.
+ * transaction, two staff members booking the same slot at the same moment can both
+ * read "free" and both insert — the exact double-booking the application exists to
+ * prevent. The lock that closes that window is taken by the repository read itself
+ * (`findOccupyingRoomOnDate({ forUpdate: true })`), scoped to one room on one date,
+ * so bookings that have nothing to do with each other never contend.
  */
 export interface UnitOfWork {
-  transaction<T>(
-    fn: (ctx: RepositoryContext) => Promise<T>,
-    options?: { readonly serializable?: boolean },
-  ): Promise<T>;
+  transaction<T>(fn: (ctx: RepositoryContext) => Promise<T>): Promise<T>;
 
   /** Repositories outside any transaction, for pure reads. */
   readonly repositories: RepositoryContext;

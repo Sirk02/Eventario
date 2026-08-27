@@ -69,13 +69,10 @@ export class EventService {
   async create(input: CreateEventInput, actorId: string): Promise<EventDto> {
     const data = toWriteModel(input);
 
-    const record = await this.uow.transaction(
-      async (ctx) => {
-        await this.assertBookable(ctx, data, null);
-        return ctx.events.create(data, actorId);
-      },
-      { serializable: true },
-    );
+    const record = await this.uow.transaction(async (ctx) => {
+      await this.assertBookable(ctx, data, null);
+      return ctx.events.create(data, actorId);
+    });
 
     return toEventDto(record);
   }
@@ -83,16 +80,13 @@ export class EventService {
   async update(id: string, input: UpdateEventInput, actorId: string): Promise<EventDto> {
     const data = toWriteModel(input);
 
-    const record = await this.uow.transaction(
-      async (ctx) => {
-        const existing = await ctx.events.findById(id);
-        if (!existing) throw AppError.notFound('Evento', id);
+    const record = await this.uow.transaction(async (ctx) => {
+      const existing = await ctx.events.findById(id);
+      if (!existing) throw AppError.notFound('Evento', id);
 
-        await this.assertBookable(ctx, data, id);
-        return ctx.events.update(id, data, actorId);
-      },
-      { serializable: true },
-    );
+      await this.assertBookable(ctx, data, id);
+      return ctx.events.update(id, data, actorId);
+    });
 
     return toEventDto(record);
   }
@@ -147,7 +141,9 @@ export class EventService {
       status: data.status,
     };
 
-    const occupying = await ctx.events.findOccupyingRoomOnDate(data.roomId, data.date);
+    const occupying = await ctx.events.findOccupyingRoomOnDate(data.roomId, data.date, {
+      forUpdate: true,
+    });
     const conflict = findScheduleConflict(candidate, occupying, this.policy);
 
     if (conflict) {

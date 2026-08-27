@@ -31,11 +31,16 @@ export interface EventRepository {
   /**
    * Every booking in one room on one date that could block a new one.
    *
-   * Narrow by design: the overbooking check must never pull the whole table, and
-   * inside a SERIALIZABLE transaction the range lock this takes is what actually
-   * prevents two concurrent bookings from both passing the check.
+   * `forUpdate` asks storage to lock that room-and-date range for the duration of
+   * the transaction. This is what actually prevents two staff members from both
+   * reading "free" and both inserting: the second caller blocks, then re-reads and
+   * sees the first booking. Callers that only display data must leave it off.
    */
-  findOccupyingRoomOnDate(roomId: string, date: IsoDate): Promise<SchedulableEvent[]>;
+  findOccupyingRoomOnDate(
+    roomId: string,
+    date: IsoDate,
+    options?: { readonly forUpdate?: boolean },
+  ): Promise<SchedulableEvent[]>;
 
   create(data: EventWriteModel, actorId: string): Promise<EventRecord>;
 

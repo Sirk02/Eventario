@@ -12,10 +12,11 @@ npm run dev            # Vite on :3000 + Express on :4000, /api proxied to Expre
 npm run build          # dist/web (Vite) + dist/server/main.js (esbuild bundle)
 npm start              # run the built server
 npm run lint           # tsc --noEmit for BOTH tsconfig projects
-npm test               # vitest run
+npm test               # vitest run (unit + API, no database needed)
 npm run test:watch     # vitest watch
+npm run test:db        # integration tests against a REAL database (see below)
 
-npm run db:migrate     # prisma migrate dev   (needs a live SQL Server)
+npm run db:migrate     # prisma migrate dev   (needs a live MariaDB + shadow-db rights)
 npm run db:deploy      # prisma migrate deploy (production)
 npm run db:seed        # create the three rooms, idempotent
 npm run bootstrap:admin # interactive first-admin creation
@@ -60,6 +61,18 @@ code that touches `process`, fails to compile. `tsconfig.json` only references b
 is the only file that picks concrete implementations. This is what lets the entire HTTP
 stack be tested against `src/testing/in-memory-repositories.ts` with no database.
 
+**Two test tiers.** `npm test` runs 66 unit and API tests entirely in memory. Anything
+depending on real locking or real constraints belongs in
+`src/server/concurrency.integration.test.ts`, run by `npm run test:db` against a live
+MariaDB (`RUN_DB_TESTS=1`), because a Map cannot take a row lock. Spin one up with:
+
+```bash
+podman run -d --rm --name eventario-mariadb \
+  -e MARIADB_ROOT_PASSWORD=rootpw -e MARIADB_DATABASE=eventario \
+  -e MARIADB_USER=eventario_app -e MARIADB_PASSWORD=apppw \
+  -p 3306:3306 docker.io/library/mariadb:10.4
+```
+
 ## The core domain rule
 
 **A room needs a 30-minute cleaning buffer on either side of a booking.** It is defined
@@ -68,28 +81,48 @@ once, in `src/shared/domain/scheduling-policy.ts`, and implemented once, in
 exhaustively tested). The demo duplicated this figure in three places; do not
 reintroduce a second copy.
 
-`EventService.assertBookable` runs the check **inside a SERIALIZABLE transaction**
-(`src/server/unit-of-work.ts`). This is not incidental: booking is read-then-write, and
-under SQL Server's default READ COMMITTED two staff members booking the same slot
-simultaneously would both read "free" and both insert. The `IX_Event_roomId_date` index
-keeps the resulting range lock narrow.
+`EventService.assertBookable` runs the check inside a transaction whose conflict read
+takes `SELECT ... FOR UPDATE` over the one room-and-date range being booked
+(`findOccupyingRoomOnDate({ forUpdate: true })`). Booking is read-then-write, so
+without that lock two staff members can both read "free" and both insert.
+
+**Do not "fix" this by raising the isolation level.** An earlier version used
+SERIALIZABLE, which is correct on SQL Server but pathological on InnoDB: it promotes
+every plain SELECT to a locking read taking shared next-key locks, so two transactions
+inserting into the same index gap deadlock each other. Measured against MariaDB 10.4 it
+failed **eight of ten non-overlapping bookings**. The targeted `FOR UPDATE` over
+`IX_Event_roomId_date` is what makes concurrent bookings for different rooms and dates
+proceed in parallel. `PrismaUnitOfWork` retries up to three times on a genuine
+write conflict (Prisma code `P2034`) as a safety net, not as the mechanism.
+
+`npm run test:db` proves all of this against a real database.
 
 Cancelled events occupy no room time and are skipped by the check; a cancellation is
 never itself blocked.
 
-## Data model notes (SQL Server specifics)
+## Data model notes (MariaDB specifics)
 
-- **No native enums.** `Event.status` and `User.role` are `NVARCHAR` columns guarded by
-  `CHECK` constraints added in `prisma/migrations/*/migration.sql`. Allowed values live
-  in `src/shared/contracts/`. Changing a status means changing the contract **and**
-  adding a migration for the constraint.
-- **No `Json` column type** under the `sqlserver` provider.
-- **Dates and times are strings**, `CHAR(10)` `YYYY-MM-DD` and `CHAR(5)` `HH:mm`, not
-  DATETIME. A booking is a wall-clock fact about a dining room; storing it as an instant
-  would make the value depend on the server's timezone. Fixed width means lexicographic
-  ordering is chronological ordering, which the queries rely on.
-- **Prisma 7** moved the connection URL out of `schema.prisma` into `prisma.config.ts`,
-  and requires a driver adapter (`PrismaMssql`) — see `src/server/database.ts`.
+The target is the **MariaDB 10.4** instance XAMPP installs on the restaurant's server.
+XAMPP labels it "MySQL" everywhere — folder, binary, control panel — but the engine is
+MariaDB. Prisma's `mysql` provider and `@prisma/adapter-mariadb` cover both.
+
+- **Native enums.** `Event.status` and `User.role` are real ENUM columns, so no casts
+  are needed at the repository boundary. Because those values also exist as string
+  unions in `src/shared/contracts` (the browser cannot import Prisma),
+  `src/shared/domain/schema-contract-guard.ts` fails compilation if the two ever
+  diverge. Adding a status means updating the contract **and** the schema.
+- **CHECK constraints** carry the invariants Prisma does not generate: date/time
+  format, `endTime > startTime`, and a non-empty reason on a cancellation. MariaDB
+  10.2.1+ permits `REGEXP` inside `CHECK`, which is verified working on 10.4.
+- **utf8mb4 is mandatory.** Older XAMPP defaults to latin1, which silently corrupts
+  "Salón" and "Cumpleaños". The migration sets it per-table; the database itself must
+  be created with it.
+- **Dates and times are fixed-width strings**, `CHAR(10)` `YYYY-MM-DD` and `CHAR(5)`
+  `HH:mm`, not DATE/TIME. A booking is a wall-clock fact about a dining room; storing
+  it as an instant would make the value depend on the server's timezone. Fixed width
+  means lexicographic ordering is chronological ordering, which the queries rely on.
+- **Prisma 7** moved the connection URL out of `schema.prisma` into `prisma.config.ts`
+  and requires a driver adapter — see `src/server/database.ts`.
 
 ## Conventions
 
@@ -113,6 +146,9 @@ sets `@page` margins and forces colour retention. Preserve these when touching l
 
 ## Security posture
 
+The server also runs XAMPP (Apache on 80/443, MariaDB on 3306) for other websites;
+Eventario deliberately uses 4000 to stay clear of it.
+
 LAN-only deployment reached by IP, so **HTTP is unencrypted by design**. Consequences
 encoded in the app, which must move together if TLS is ever added:
 `COOKIE_SECURE=false`, `hsts: false`, and `upgradeInsecureRequests: null` in the CSP
@@ -120,8 +156,8 @@ encoded in the app, which must move together if TLS is ever added:
 
 Sessions are opaque random tokens in an httpOnly cookie; only the SHA-256 hash is
 stored. Passwords use Node's built-in `scrypt` — chosen over bcrypt/argon2 specifically
-because those are native addons needing a C++ toolchain, and this deploys to a Windows
-box with SQL Server and little else.
+because those are native addons needing a C++ toolchain, which the target Windows box
+does not have.
 
 See `DEPLOYMENT.md` for the full posture, including what is deliberately not covered.
 

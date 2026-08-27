@@ -1,60 +1,74 @@
 // D'Leña Eventario — data model.
 //
-// Provider is `sqlserver`, which has two consequences worth stating up front:
-//   1. SQL Server has no native ENUM type, so `Event.status` and `User.role` are
-//      short strings guarded by CHECK constraints added in a follow-up migration.
-//      The allowed values live in src/shared/contracts/*.contract.ts.
-//   2. Prisma's `Json` type is unavailable on this provider. Nothing here needs it.
+// Provider is `mysql`, targeting the MariaDB 10.4 instance that already runs on the
+// restaurant's server under XAMPP. MariaDB has native ENUM, so `Event.status` and
+// `User.role` are real enum columns rather than the CHECK-constrained strings a
+// SQL Server target would have needed.
 //
-// Dates and times are stored as strings (`YYYY-MM-DD`, `HH:mm`) rather than DATETIME.
-// A booking is a wall-clock fact about a dining room, not an instant on a timeline:
-// storing 20:00 as a timestamp would make the value depend on the server's timezone
-// and silently shift every booking if that ever changed.
+// Dates and times are stored as fixed-width strings (`YYYY-MM-DD`, `HH:mm`) rather
+// than DATE/TIME columns. A booking is a wall-clock fact about a dining room, not an
+// instant on a timeline: storing it as a timestamp would make the value depend on the
+// server's timezone and silently shift every booking if that ever changed. Fixed width
+// also means lexicographic ordering is chronological ordering, which the queries rely on.
+//
+// The database must be utf8mb4. Spanish text (Salón, Cumpleaños) corrupts under latin1,
+// which older XAMPP defaults still use — see DEPLOYMENT.md for the CREATE DATABASE.
 
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "sqlserver"
+  provider = "mysql"
+}
+
+enum UserRole {
+  admin
+  staff
+}
+
+enum EventStatus {
+  Reservado
+  Finalizado
+  Cancelado
 }
 
 model User {
-  id           String   @id @default(uuid()) @db.NVarChar(36)
-  username     String   @unique(map: "UQ_User_username") @db.NVarChar(60)
-  displayName  String   @db.NVarChar(120)
-  passwordHash String   @db.NVarChar(255)
-  role         String   @db.NVarChar(20)
+  id           String   @id @default(uuid()) @db.VarChar(36)
+  username     String   @unique(map: "UQ_User_username") @db.VarChar(60)
+  displayName  String   @db.VarChar(120)
+  passwordHash String   @db.VarChar(255)
+  role         UserRole
   active       Boolean  @default(true)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  sessions       Session[]
-  createdEvents  Event[]   @relation("EventCreatedBy")
-  updatedEvents  Event[]   @relation("EventUpdatedBy")
+  sessions      Session[]
+  createdEvents Event[]   @relation("EventCreatedBy")
+  updatedEvents Event[]   @relation("EventUpdatedBy")
 
-  @@map("Users")
+  @@map("users")
 }
 
 /// Opaque server-side sessions. The cookie carries a random token; only its SHA-256
-/// hash is stored, so a leaked database backup cannot be replayed as a live login.
+/// hash is stored, so a leaked database dump cannot be replayed as a live login.
 model Session {
-  id         String   @id @default(uuid()) @db.NVarChar(36)
-  tokenHash  String   @unique(map: "UQ_Session_tokenHash") @db.NVarChar(64)
-  userId     String   @db.NVarChar(36)
-  expiresAt  DateTime
-  createdAt  DateTime @default(now())
+  id        String   @id @default(uuid()) @db.VarChar(36)
+  tokenHash String   @unique(map: "UQ_Session_tokenHash") @db.VarChar(64)
+  userId    String   @db.VarChar(36)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId], map: "IX_Session_userId")
   @@index([expiresAt], map: "IX_Session_expiresAt")
-  @@map("Sessions")
+  @@map("sessions")
 }
 
 model Room {
-  id       String  @id @default(uuid()) @db.NVarChar(36)
-  name     String  @unique(map: "UQ_Room_name") @db.NVarChar(80)
+  id       String  @id @default(uuid()) @db.VarChar(36)
+  name     String  @unique(map: "UQ_Room_name") @db.VarChar(80)
   capacity Int
   /// Retired rooms are deactivated, never deleted, so historical events keep a room.
   active   Boolean @default(true)
@@ -64,36 +78,37 @@ model Room {
 
   events Event[]
 
-  @@map("Rooms")
+  @@map("rooms")
 }
 
 model Event {
-  id           String  @id @default(uuid()) @db.NVarChar(36)
-  title        String  @db.NVarChar(120)
-  roomId       String  @db.NVarChar(36)
+  id           String      @id @default(uuid()) @db.VarChar(36)
+  title        String      @db.VarChar(120)
+  roomId       String      @db.VarChar(36)
   /// `YYYY-MM-DD` in the restaurant's local calendar.
-  date         String  @db.Char(10)
-  /// `HH:mm`, 24-hour wall clock. Lexicographic order matches chronological order.
-  startTime    String  @db.Char(5)
-  endTime      String  @db.Char(5)
+  date         String      @db.Char(10)
+  /// `HH:mm`, 24-hour wall clock.
+  startTime    String      @db.Char(5)
+  endTime      String      @db.Char(5)
   pax          Int
-  status       String  @db.NVarChar(20)
-  specialNotes String  @default("") @db.NVarChar(2000)
-  cancelReason String  @default("") @db.NVarChar(500)
+  status       EventStatus
+  specialNotes String      @default("") @db.VarChar(2000)
+  cancelReason String      @default("") @db.VarChar(500)
 
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
-  createdById String?  @db.NVarChar(36)
-  updatedById String?  @db.NVarChar(36)
+  createdById String?  @db.VarChar(36)
+  updatedById String?  @db.VarChar(36)
 
   room      Room  @relation(fields: [roomId], references: [id])
-  createdBy User? @relation("EventCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  updatedBy User? @relation("EventUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  createdBy User? @relation("EventCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy User? @relation("EventUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
 
   /// The overbooking check always filters by room and date, in that order. This index
-  /// turns it into a seek over a handful of rows instead of a scan of the whole table.
+  /// turns it into a range scan over a handful of rows instead of a full table scan,
+  /// and keeps the SERIALIZABLE gap lock narrow.
   @@index([roomId, date], map: "IX_Event_roomId_date")
-  /// Serves the calendar's month-range query and the kitchen report's single day.
+  /// Serves the calendar's month query and the kitchen report's single day.
   @@index([date], map: "IX_Event_date")
-  @@map("Events")
+  @@map("events")
 }
