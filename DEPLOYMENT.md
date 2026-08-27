@@ -14,6 +14,7 @@ Verificado con `scripts/check-server.ps1`:
 |---|---|---|
 | Apache (XAMPP) | corriendo | 80, 443 |
 | MariaDB 10.4.25 (XAMPP) | corriendo | 3306 |
+| Instalaciones de XAMPP | **más de una** — verificar cuál está viva | — |
 | Node.js | v22.17.0 instalado | — |
 | SQL Server | **no existe en esta máquina** | — |
 | Puerto 4000 | libre | — |
@@ -40,8 +41,29 @@ Eventario usa el 4000, así que no choca con Apache ni con MariaDB.
 
 ## 2. Preparar la base de datos
 
+### Primero: averiguá cuál instalación de XAMPP está viva
+
+Esta máquina tiene **más de una instalación de XAMPP** (`C:\xampp`, `C:\xampp1`, …).
+Solo una puede ocupar el puerto 3306, y trabajar sobre la copia dormida no sirve de
+nada — ni para configurar, ni para respaldar, ni para reparar.
+
+```powershell
+Get-CimInstance Win32_Process -Filter "name='mysqld.exe'" |
+  Select-Object ProcessId, ExecutablePath
+```
+
+El `ExecutablePath` que devuelve es la instalación real. Anotá su carpeta `bin`:
+en el resto de esta guía aparece como `<XAMPP>\mysql\bin`, y hay que reemplazarla por
+la que corresponda. El script de respaldo la recibe como parámetro:
+
+```powershell
+.\scripts\backup-database.ps1 -MysqlBinPath "C:\xampp1\mysql\bin"
+```
+
+### Crear la base y el usuario
+
 Abrí phpMyAdmin (`http://localhost/phpmyadmin`) o la consola
-`C:\xampp\mysql\bin\mysql.exe -u root -p` y ejecutá esto **una sola vez**:
+`<XAMPP>\mysql\bin\mysql.exe -u root -p` y ejecutá esto **una sola vez**:
 
 ```sql
 CREATE DATABASE eventario
@@ -64,7 +86,7 @@ Dos cosas que importan:
 Probá la conexión antes de seguir:
 
 ```powershell
-C:\xampp\mysql\bin\mysql.exe -u eventario_app -p -D eventario -e "SELECT 1;"
+<XAMPP>\mysql\bin\mysql.exe -u eventario_app -p -D eventario -e "SELECT 1;"
 ```
 
 ---
@@ -186,8 +208,8 @@ Register-ScheduledTask -TaskName "Eventario Backup" `
 suposición, no un respaldo:
 
 ```powershell
-C:\xampp\mysql\bin\mysql.exe -u root -p -e "CREATE DATABASE eventario_prueba CHARACTER SET utf8mb4;"
-C:\xampp\mysql\bin\mysql.exe -u root -p eventario_prueba < C:\Backups\Eventario\eventario-20260101-040000.sql
+<XAMPP>\mysql\bin\mysql.exe -u root -p -e "CREATE DATABASE eventario_prueba CHARACTER SET utf8mb4;"
+<XAMPP>\mysql\bin\mysql.exe -u root -p eventario_prueba < C:\Backups\Eventario\eventario-20260101-040000.sql
 ```
 
 Los respaldos se guardan en `C:\Backups\Eventario`, se verifican tras escribirse y se

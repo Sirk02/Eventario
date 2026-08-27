@@ -66,14 +66,35 @@ if ($xamppServices) {
     Write-Host '(XAMPP often runs from its control panel instead of as a service.)'
 }
 
+# Which installation is actually SERVING? A machine can carry several XAMPP copies
+# (C:\xampp, C:\xampp1, ...) and only one can hold port 3306. Assuming the default
+# path sends you off repairing or backing up a dormant copy.
+$running = Get-CimInstance Win32_Process -Filter "name='mysqld.exe'" -ErrorAction SilentlyContinue
+if ($running) {
+    Write-Host 'RUNNING database process(es):' -ForegroundColor Green
+    $running | Select-Object ProcessId, ExecutablePath | Format-Table -AutoSize | Out-String | Write-Host
+    Write-Host 'That ExecutablePath is the live installation. Use its bin directory for'
+    Write-Host 'DATABASE_URL, for backups, and for any repair work.'
+} else {
+    Write-Host 'No mysqld.exe process is running.' -ForegroundColor Yellow
+}
+
 # Engine and version decide whether CHECK constraints are available:
 # MariaDB needs 10.2.1+, MySQL needs 8.0.16+.
-$mysqlExe = Get-ChildItem 'C:\xampp\mysql\bin\mysql.exe' -ErrorAction SilentlyContinue
-if ($mysqlExe) {
-    Write-Host "XAMPP MySQL client found: $($mysqlExe.FullName)"
-    & $mysqlExe.FullName --version 2>&1 | Write-Host
+$candidates = Get-ChildItem 'C:\xampp*\mysql\bin\mysql.exe' -ErrorAction SilentlyContinue
+if ($candidates) {
+    if (@($candidates).Count -gt 1) {
+        Write-Host ''
+        Write-Host "WARNING: $(@($candidates).Count) XAMPP installations found." -ForegroundColor Yellow
+        Write-Host 'Only the one matching the running process above is live.'
+    }
+    foreach ($exe in $candidates) {
+        Write-Host ''
+        Write-Host "Client: $($exe.FullName)"
+        & $exe.FullName --version 2>&1 | Write-Host
+    }
 } else {
-    Write-Host 'No mysql.exe at the default XAMPP path (C:\xampp\mysql\bin).'
+    Write-Host 'No mysql.exe found under C:\xampp*\mysql\bin.'
 }
 
 Section '3. Ports in use'

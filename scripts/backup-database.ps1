@@ -19,6 +19,12 @@ param(
     [string]$Database      = 'eventario',
     [string]$DbUser        = 'root',
     [string]$DbPassword    = '',
+    # This machine carries more than one XAMPP installation. Only the one whose
+    # mysqld.exe is actually running serves port 3306; backing up from a dormant
+    # copy's binaries against a live server usually works, but the path is worth
+    # passing explicitly rather than trusting the default. Find the live one with:
+    #   Get-CimInstance Win32_Process -Filter "name='mysqld.exe'" |
+    #     Select-Object ExecutablePath
     [string]$MysqlBinPath  = 'C:\xampp\mysql\bin',
     [string]$BackupPath    = 'C:\Backups\Eventario',
     [int]   $RetentionDays = 30
