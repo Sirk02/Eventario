@@ -1,8 +1,14 @@
 node_modules/
-build/
 dist/
+build/
 coverage/
-.DS_Store
+logs/
 *.log
+.DS_Store
+
+# Secrets: DATABASE_URL contains the SQL Server password.
 .env*
 !.env.example
+
+# Prisma generates the client into node_modules; nothing to ignore here, but the
+# migration lock file is intentionally committed so environments stay in step.

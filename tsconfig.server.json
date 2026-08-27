@@ -1,0 +1,20 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": [
+      "ES2023"
+    ],
+    "types": [
+      "node"
+    ]
+  },
+  "include": [
+    "src/shared/**/*.ts",
+    "src/modules/**/*.ts",
+    "src/server/**/*.ts",
+    "src/testing/**/*.ts",
+    "scripts/**/*.ts",
+    "prisma/**/*.ts",
+    "vitest.config.ts"
+  ]
+}

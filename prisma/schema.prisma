@@ -1,0 +1,99 @@
+// D'Leña Eventario — data model.
+//
+// Provider is `sqlserver`, which has two consequences worth stating up front:
+//   1. SQL Server has no native ENUM type, so `Event.status` and `User.role` are
+//      short strings guarded by CHECK constraints added in a follow-up migration.
+//      The allowed values live in src/shared/contracts/*.contract.ts.
+//   2. Prisma's `Json` type is unavailable on this provider. Nothing here needs it.
+//
+// Dates and times are stored as strings (`YYYY-MM-DD`, `HH:mm`) rather than DATETIME.
+// A booking is a wall-clock fact about a dining room, not an instant on a timeline:
+// storing 20:00 as a timestamp would make the value depend on the server's timezone
+// and silently shift every booking if that ever changed.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlserver"
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.NVarChar(36)
+  username     String   @unique(map: "UQ_User_username") @db.NVarChar(60)
+  displayName  String   @db.NVarChar(120)
+  passwordHash String   @db.NVarChar(255)
+  role         String   @db.NVarChar(20)
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  sessions       Session[]
+  createdEvents  Event[]   @relation("EventCreatedBy")
+  updatedEvents  Event[]   @relation("EventUpdatedBy")
+
+  @@map("Users")
+}
+
+/// Opaque server-side sessions. The cookie carries a random token; only its SHA-256
+/// hash is stored, so a leaked database backup cannot be replayed as a live login.
+model Session {
+  id         String   @id @default(uuid()) @db.NVarChar(36)
+  tokenHash  String   @unique(map: "UQ_Session_tokenHash") @db.NVarChar(64)
+  userId     String   @db.NVarChar(36)
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId], map: "IX_Session_userId")
+  @@index([expiresAt], map: "IX_Session_expiresAt")
+  @@map("Sessions")
+}
+
+model Room {
+  id       String  @id @default(uuid()) @db.NVarChar(36)
+  name     String  @unique(map: "UQ_Room_name") @db.NVarChar(80)
+  capacity Int
+  /// Retired rooms are deactivated, never deleted, so historical events keep a room.
+  active   Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  events Event[]
+
+  @@map("Rooms")
+}
+
+model Event {
+  id           String  @id @default(uuid()) @db.NVarChar(36)
+  title        String  @db.NVarChar(120)
+  roomId       String  @db.NVarChar(36)
+  /// `YYYY-MM-DD` in the restaurant's local calendar.
+  date         String  @db.Char(10)
+  /// `HH:mm`, 24-hour wall clock. Lexicographic order matches chronological order.
+  startTime    String  @db.Char(5)
+  endTime      String  @db.Char(5)
+  pax          Int
+  status       String  @db.NVarChar(20)
+  specialNotes String  @default("") @db.NVarChar(2000)
+  cancelReason String  @default("") @db.NVarChar(500)
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  createdById String?  @db.NVarChar(36)
+  updatedById String?  @db.NVarChar(36)
+
+  room      Room  @relation(fields: [roomId], references: [id])
+  createdBy User? @relation("EventCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  updatedBy User? @relation("EventUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  /// The overbooking check always filters by room and date, in that order. This index
+  /// turns it into a seek over a handful of rows instead of a scan of the whole table.
+  @@index([roomId, date], map: "IX_Event_roomId_date")
+  /// Serves the calendar's month-range query and the kitchen report's single day.
+  @@index([date], map: "IX_Event_date")
+  @@map("Events")
+}
