@@ -197,28 +197,66 @@ Conviene fijar esa IP (reserva DHCP o IP estática) para que no cambie.
 
 ## 7. Programar el respaldo
 
+`scripts\backup-databases.ps1` respalda **todas** las bases del servidor, no solo
+`eventario`: las del casino, `turnosdb`, `phpmyadmin` y la propia `eventario`. Además
+exporta usuarios y permisos como SQL reejecutable — precisamente lo que faltó el
+27/08/2026, cuando `aria_chk` descartó todas las filas de `mysql.db` al "reparar" y
+los permisos tuvieron que reconstruirse a mano.
+
+Probalo primero a mano:
+
 ```powershell
-$action  = New-ScheduledTaskAction -Execute 'powershell.exe' `
-  -Argument '-NoProfile -ExecutionPolicy Bypass -File "C:\Apps\Eventario\scripts\backup-database.ps1"'
+cd C:\Apps\Eventario
+.\scripts\backup-databases.ps1 -DbPassword "TU_PASSWORD_ROOT" -OffsitePath "\\NAS\respaldos\mariadb"
+```
+
+Revisá que termine con `Backup completed successfully` y que el `.zip` contenga un
+archivo por base más `00-users-and-grants.sql`.
+
+Después programalo (PowerShell **como administrador**):
+
+```powershell
+$action  = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -File "C:\Apps\Eventario\scripts\backup-databases.ps1" -DbPassword "TU_PASSWORD_ROOT" -OffsitePath "\\NAS\respaldos\mariadb"'
+```
+
+```powershell
 $trigger = New-ScheduledTaskTrigger -Daily -At 4am
-
-Register-ScheduledTask -TaskName "Eventario Backup" `
-  -Action $action -Trigger $trigger -User "SYSTEM" -RunLevel Highest
 ```
-
-**Probá una restauración al menos una vez.** Un respaldo que nunca se restauró es una
-suposición, no un respaldo:
 
 ```powershell
-C:\xampp1\mysql\bin\mysql.exe -u root -p -e "CREATE DATABASE eventario_prueba CHARACTER SET utf8mb4;"
-C:\xampp1\mysql\bin\mysql.exe -u root -p eventario_prueba < C:\Backups\Eventario\eventario-20260101-040000.sql
+Register-ScheduledTask -TaskName "MariaDB Backup" -Action $action -Trigger $trigger -User "SYSTEM" -RunLevel Highest
 ```
 
-Los respaldos se guardan en `C:\Backups\Eventario`, se verifican tras escribirse y se
-conservan 30 días. **Copiá esa carpeta fuera del servidor** — un respaldo en el mismo
-disco que la base no protege contra la falla de ese disco.
+El script devuelve un código de salida distinto de cero si algo falla, así que el
+Programador de tareas muestra el error en "Resultado de la última ejecución" en lugar
+de informar éxito silenciosamente. **Revisá esa columna de vez en cuando** — un
+respaldo que falla sin que nadie mire es peor que no tener respaldo, porque genera
+confianza injustificada.
 
----
+### Restaurar
+
+Una base concreta:
+
+```powershell
+C:\xampp1\mysql\bin\mysql.exe -u root -p datamesas < datamesas.sql
+```
+
+Usuarios y permisos:
+
+```powershell
+C:\xampp1\mysql\bin\mysql.exe -u root -p < 00-users-and-grants.sql
+```
+
+**Probá una restauración al menos una vez**, sobre una base de prueba. Un respaldo que
+nunca se restauró es una suposición, no un respaldo:
+
+```powershell
+C:\xampp1\mysql\bin\mysql.exe -u root -p -e "CREATE DATABASE prueba_restore CHARACTER SET utf8mb4;"
+C:\xampp1\mysql\bin\mysql.exe -u root -p prueba_restore < eventario.sql
+```
+
+**Copiá los respaldos fuera del servidor.** Un respaldo en el mismo disco que la base
+no protege contra la falla de ese disco — usá `-OffsitePath`.
 
 ## 8. Actualizar
 
