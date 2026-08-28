@@ -44,8 +44,21 @@ async function applyPragmas(): Promise<void> {
   await prisma.$executeRawUnsafe('PRAGMA foreign_keys = ON');
   // Wait rather than fail immediately if another write is in flight.
   await prisma.$executeRawUnsafe('PRAGMA busy_timeout = 5000');
-  // Durability without an fsync on every commit; safe under WAL.
-  await prisma.$executeRawUnsafe('PRAGMA synchronous = NORMAL');
+
+  /**
+   * FULL, not NORMAL.
+   *
+   * Under WAL, `synchronous = NORMAL` is safe against an operating-system crash but
+   * can lose recently committed transactions on a sudden power loss, because commits
+   * are not individually flushed to disk. That is the usual, sensible trade.
+   *
+   * It is the wrong trade here. This runs on a machine at the restaurant that gets
+   * switched off at closing time, sometimes at the wall or by holding the power
+   * button. Losing the last few bookings taken before close is exactly the failure
+   * this setting exists to prevent, and the cost is one fsync per commit against a
+   * workload of a few writes an hour.
+   */
+  await prisma.$executeRawUnsafe('PRAGMA synchronous = FULL');
 }
 
 /** Proves the database is reachable and correctly configured. Called at boot. */

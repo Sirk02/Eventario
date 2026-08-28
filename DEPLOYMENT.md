@@ -23,6 +23,37 @@ No hace falta MariaDB, MySQL, XAMPP ni SQL Server.
 La computadora conviene que tenga IP fija (o reserva DHCP en el router) para que la
 dirección no cambie, y de ser posible un UPS.
 
+### Si se instala en la PC de la caja
+
+Es viable — la aplicación usa unos 120 MB de RAM y prácticamente nada de CPU, así que
+no compite con Excel ni con los reportes del POS. Pero hay cuatro cosas que **sí** hay
+que resolver antes:
+
+1. **Excluir la carpeta de la base del antivirus.** El análisis en tiempo real puede
+   bloquear el archivo mientras la aplicación escribe y provocar errores de
+   "database is locked". Excluí `C:\Apps\Eventario\prisma\data`.
+
+2. **Verificar que PM2 sobreviva al cierre de sesión.** Si el personal inicia y cierra
+   sesión en esa PC, los procesos iniciados de forma interactiva mueren al salir. La
+   tarea programada "PM2 Resurrect" (paso 5) arranca PM2 independiente de la sesión;
+   **probá cerrar sesión y volver a entrar**, y confirmá con `pm2.cmd list` que
+   Eventario sigue arriba.
+
+3. **Apagado ordenado al cerrar.** La aplicación está configurada con
+   `PRAGMA synchronous = FULL` justamente porque esta máquina se apaga a diario, a
+   veces de golpe. Aun así, apagar Windows correctamente en lugar de cortar la energía
+   evita problemas en el resto del sistema.
+
+4. **Respaldo fuera de la máquina, sin excepción.** Concentrar la caja y las reservas
+   en una sola PC significa que un disco muerto se lleva las dos cosas. Configurá
+   `--offsite` (paso 7) apuntando a una carpeta sincronizada o a un disco de red.
+
+Y una pregunta que conviene contestar antes: **¿alguien necesita consultar o cargar
+reservas fuera del horario del restaurante?** Si la PC se apaga al cerrar, el sistema
+no está disponible hasta la próxima apertura. Si hace falta acceso fuera de hora —
+tomar una reserva por teléfono a la mañana, revisar el evento del día siguiente — la
+aplicación necesita una máquina que quede encendida.
+
 ```powershell
 node --version    # debe imprimir v20.x o superior
 ```
