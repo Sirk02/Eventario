@@ -4,7 +4,7 @@ import './http-types';
 import { createApp } from './app';
 import { config } from './config';
 import { createContainer } from './container';
-import { assertDatabaseReachable, disconnectDatabase } from './database';
+import { assertDatabaseReachable, databaseLocation, disconnectDatabase } from './database';
 import { logger } from './logger';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -17,9 +17,12 @@ const SESSION_CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
 async function main(): Promise<void> {
   try {
     await assertDatabaseReachable();
-    logger.info('Connected to SQL Server');
+    logger.info({ database: databaseLocation() }, 'Database ready');
   } catch (err) {
-    logger.fatal({ err }, 'Cannot reach SQL Server — check DATABASE_URL in .env');
+    logger.fatal(
+      { err, database: databaseLocation() },
+      'Cannot open the database — check DATABASE_URL in .env and that the file is writable',
+    );
     process.exit(1);
   }
 

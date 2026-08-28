@@ -26,11 +26,10 @@ function scrypt(
 /**
  * Password hashing with scrypt from Node's standard library.
  *
- * scrypt is memory-hard and built in, which matters more than algorithm fashion
- * here: bcrypt and argon2 both ship as native addons that need a C++ toolchain to
- * install, and this app deploys onto a Windows box that has SQL Server on it and
- * very little else. A dependency that fails to compile at 6pm on a Friday is a worse
- * security outcome than scrypt.
+ * scrypt is memory-hard and built into Node, which matters more than algorithm
+ * fashion here: bcrypt and argon2 ship as native addons needing a C++ toolchain, and
+ * this deploys onto an ordinary Windows PC in a restaurant. A dependency that fails
+ * to compile at 6pm on a Friday is a worse security outcome than scrypt.
  */
 
 /**

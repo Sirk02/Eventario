@@ -141,9 +141,7 @@ export class EventService {
       status: data.status,
     };
 
-    const occupying = await ctx.events.findOccupyingRoomOnDate(data.roomId, data.date, {
-      forUpdate: true,
-    });
+    const occupying = await ctx.events.findOccupyingRoomOnDate(data.roomId, data.date);
     const conflict = findScheduleConflict(candidate, occupying, this.policy);
 
     if (conflict) {

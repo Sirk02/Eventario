@@ -27,16 +27,6 @@ const RECORD_SELECT = {
   updatedBy: { select: { displayName: true } },
 } as const;
 
-/** Shape returned by the raw locking read. */
-type SchedulableRow = {
-  id: string;
-  roomId: string;
-  date: string;
-  startTime: string;
-  endTime: string;
-  status: EventStatus;
-};
-
 type EventRow = {
   id: string;
   title: string;
@@ -45,7 +35,7 @@ type EventRow = {
   startTime: string;
   endTime: string;
   pax: number;
-  status: EventStatus;
+  status: string;
   specialNotes: string;
   cancelReason: string;
   createdAt: Date;
@@ -57,9 +47,10 @@ type EventRow = {
 /**
  * Maps a database row to a domain record.
  *
- * `status` needs no cast: it is a native MariaDB ENUM, so Prisma returns exactly the
- * union the contract declares. `schema-contract-guard.ts` turns any future divergence
- * between the two into a compilation failure.
+ * SQLite has no enum type, so `status` arrives as a plain string and is asserted to
+ * the contract's union here. The CHECK constraint in the migration is what makes that
+ * assertion safe, and schema-contract.test.ts keeps the constraint and the contract
+ * from drifting apart.
  */
 function toRecord(row: EventRow): EventRecord {
   return {
@@ -70,7 +61,7 @@ function toRecord(row: EventRow): EventRecord {
     startTime: toClockTime(row.startTime),
     endTime: toClockTime(row.endTime),
     pax: row.pax,
-    status: row.status,
+    status: row.status as EventStatus,
     specialNotes: row.specialNotes,
     cancelReason: row.cancelReason,
     createdAt: row.createdAt,
@@ -102,45 +93,20 @@ export class PrismaEventRepository implements EventRepository {
           : {}),
       },
       select: RECORD_SELECT,
-      // `date` and `startTime` are fixed-width strings, so lexicographic ordering in
-      // SQL Server is chronological ordering — no per-row conversion needed.
+      // `date` and `startTime` are fixed-width strings, so lexicographic ordering is
+      // chronological ordering — no per-row conversion needed.
       orderBy: [{ date: 'asc' }, { startTime: 'asc' }],
     });
     return rows.map(toRecord);
   }
 
-  async findOccupyingRoomOnDate(
-    roomId: string,
-    date: IsoDate,
-    options?: { readonly forUpdate?: boolean },
-  ): Promise<SchedulableEvent[]> {
-    const rows = options?.forUpdate
-      ? // Prisma's query builder cannot express FOR UPDATE, so the locking read is
-        // raw. It is parameterised, not interpolated: `roomId` and `date` are bound
-        // values, so a crafted room id cannot alter the statement.
-        //
-        // The lock covers the (roomId, date) range of IX_Event_roomId_date, including
-        // the gap where a new row would land. That is precisely what stops a second
-        // transaction inserting a conflicting booking between our check and our write,
-        // while leaving every other room and date free to proceed in parallel.
-        await this.db.$queryRaw<SchedulableRow[]>`
-          SELECT id, roomId, date, startTime, endTime, status
-          FROM events
-          WHERE roomId = ${roomId} AND date = ${date} AND status <> 'Cancelado'
-          FOR UPDATE`
-      : await this.db.event.findMany({
-          // Filtering cancelled bookings out in SQL rather than in JS keeps the row
-          // count as small as the rule allows.
-          where: { roomId, date, status: { not: 'Cancelado' } },
-          select: {
-            id: true,
-            roomId: true,
-            date: true,
-            startTime: true,
-            endTime: true,
-            status: true,
-          },
-        });
+  async findOccupyingRoomOnDate(roomId: string, date: IsoDate): Promise<SchedulableEvent[]> {
+    const rows = await this.db.event.findMany({
+      // Filtering cancelled bookings out in SQL rather than in JS keeps the result
+      // as small as the rule allows.
+      where: { roomId, date, status: { not: 'Cancelado' } },
+      select: { id: true, roomId: true, date: true, startTime: true, endTime: true, status: true },
+    });
 
     return rows.map((row) => ({
       id: row.id,
@@ -148,7 +114,7 @@ export class PrismaEventRepository implements EventRepository {
       date: toIsoDate(row.date),
       startTime: toClockTime(row.startTime),
       endTime: toClockTime(row.endTime),
-      status: row.status,
+      status: row.status as EventStatus,
     }));
   }
 

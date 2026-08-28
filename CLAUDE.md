@@ -14,9 +14,10 @@ npm start              # run the built server
 npm run lint           # tsc --noEmit for BOTH tsconfig projects
 npm test               # vitest run (unit + API, no database needed)
 npm run test:watch     # vitest watch
-npm run test:db        # integration tests against a REAL database (see below)
+npm run test:db        # integration tests against a REAL SQLite database
+npm run backup         # verified, compressed snapshot via VACUUM INTO
 
-npm run db:migrate     # prisma migrate dev   (needs a live MariaDB + shadow-db rights)
+npm run db:migrate     # prisma migrate dev (development only)
 npm run db:deploy      # prisma migrate deploy (production)
 npm run db:seed        # create the three rooms, idempotent
 npm run bootstrap:admin # interactive first-admin creation
@@ -61,17 +62,11 @@ code that touches `process`, fails to compile. `tsconfig.json` only references b
 is the only file that picks concrete implementations. This is what lets the entire HTTP
 stack be tested against `src/testing/in-memory-repositories.ts` with no database.
 
-**Two test tiers.** `npm test` runs 66 unit and API tests entirely in memory. Anything
-depending on real locking or real constraints belongs in
-`src/server/concurrency.integration.test.ts`, run by `npm run test:db` against a live
-MariaDB (`RUN_DB_TESTS=1`), because a Map cannot take a row lock. Spin one up with:
-
-```bash
-podman run -d --rm --name eventario-mariadb \
-  -e MARIADB_ROOT_PASSWORD=rootpw -e MARIADB_DATABASE=eventario \
-  -e MARIADB_USER=eventario_app -e MARIADB_PASSWORD=apppw \
-  -p 3306:3306 docker.io/library/mariadb:10.4
-```
+**Two test tiers.** `npm test` runs 69 unit and API tests entirely in memory. Anything depending on real
+locking or real constraints belongs in `src/server/concurrency.integration.test.ts`,
+run by `npm run test:db` (`RUN_DB_TESTS=1`) against the real SQLite file, because a Map
+cannot reproduce a write conflict. No container needed — just `npm run db:deploy`
+first.
 
 ## The core domain rule
 
@@ -81,48 +76,52 @@ once, in `src/shared/domain/scheduling-policy.ts`, and implemented once, in
 exhaustively tested). The demo duplicated this figure in three places; do not
 reintroduce a second copy.
 
-`EventService.assertBookable` runs the check inside a transaction whose conflict read
-takes `SELECT ... FOR UPDATE` over the one room-and-date range being booked
-(`findOccupyingRoomOnDate({ forUpdate: true })`). Booking is read-then-write, so
-without that lock two staff members can both read "free" and both insert.
+`EventService.assertBookable` runs the check inside a transaction. On SQLite that is
+sufficient without explicit row locks: there is one writer at a time and a transaction
+sees a stable snapshot for its duration, so a second booking cannot commit between our
+read and our write. If it tries, SQLite returns `SQLITE_BUSY` and `PrismaUnitOfWork`
+retries the whole use case — conflict check included — against the committed state.
 
-**Do not "fix" this by raising the isolation level.** An earlier version used
-SERIALIZABLE, which is correct on SQL Server but pathological on InnoDB: it promotes
-every plain SELECT to a locking read taking shared next-key locks, so two transactions
-inserting into the same index gap deadlock each other. Measured against MariaDB 10.4 it
-failed **eight of ten non-overlapping bookings**. The targeted `FOR UPDATE` over
-`IX_Event_roomId_date` is what makes concurrent bookings for different rooms and dates
-proceed in parallel. `PrismaUnitOfWork` retries up to three times on a genuine
-write conflict (Prisma code `P2034`) as a safety net, not as the mechanism.
+**This is why the app must stay single-process.** PM2 cluster mode would break the
+guarantee, which is why `ecosystem.config.cjs` pins `instances: 1`.
+
+**On a client/server database the argument does not hold.** PostgreSQL, MySQL and SQL
+Server allow genuinely concurrent writers, so the check would need an explicit
+`SELECT ... FOR UPDATE` over the room-and-date range. An earlier MariaDB version did
+exactly that. Do **not** reach for SERIALIZABLE instead: on InnoDB it promotes every
+plain SELECT to a locking read and deadlocks unrelated bookings — measured at eight
+failures in ten non-overlapping inserts.
 
 `npm run test:db` proves all of this against a real database.
 
 Cancelled events occupy no room time and are skipped by the check; a cancellation is
 never itself blocked.
 
-## Data model notes (MariaDB specifics)
+## Data model notes (SQLite specifics)
 
-The target is the **MariaDB 10.4** instance XAMPP installs on the restaurant's server.
-XAMPP labels it "MySQL" everywhere — folder, binary, control panel — but the engine is
-MariaDB. Prisma's `mysql` provider and `@prisma/adapter-mariadb` cover both.
+The restaurant runs one Express process on one machine with **no database server**.
+That is the design goal, not a compromise: nothing to start in the right order, no
+config that can point at the wrong data directory, nothing to corrupt on an unclean
+shutdown. The database is one file and the backup is a copy of it.
 
-- **Native enums.** `Event.status` and `User.role` are real ENUM columns, so no casts
-  are needed at the repository boundary. Because those values also exist as string
-  unions in `src/shared/contracts` (the browser cannot import Prisma),
-  `src/shared/domain/schema-contract-guard.ts` fails compilation if the two ever
-  diverge. Adding a status means updating the contract **and** the schema.
-- **CHECK constraints** carry the invariants Prisma does not generate: date/time
-  format, `endTime > startTime`, and a non-empty reason on a cancellation. MariaDB
-  10.2.1+ permits `REGEXP` inside `CHECK`, which is verified working on 10.4.
-- **utf8mb4 is mandatory.** Older XAMPP defaults to latin1, which silently corrupts
-  "Salón" and "Cumpleaños". The migration sets it per-table; the database itself must
-  be created with it.
-- **Dates and times are fixed-width strings**, `CHAR(10)` `YYYY-MM-DD` and `CHAR(5)`
-  `HH:mm`, not DATE/TIME. A booking is a wall-clock fact about a dining room; storing
-  it as an instant would make the value depend on the server's timezone. Fixed width
-  means lexicographic ordering is chronological ordering, which the queries rely on.
-- **Prisma 7** moved the connection URL out of `schema.prisma` into `prisma.config.ts`
-  and requires a driver adapter — see `src/server/database.ts`.
+- **No native enums.** `Event.status` and `User.role` are TEXT columns guarded by
+  `CHECK` constraints. SQLite cannot `ALTER TABLE ADD CONSTRAINT`, so they are inline
+  in the `CREATE TABLE` in `prisma/migrations/*/migration.sql`. Allowed values live in
+  `src/shared/contracts/`, and `src/shared/domain/schema-contract.test.ts` parses the
+  migration SQL and fails if the two ever disagree — adding a status means changing
+  the contract **and** writing a migration.
+- **`GLOB`, not `LIKE`,** for the date/time format constraints. SQLite's `LIKE` has no
+  character classes; `GLOB` does.
+- **Dates and times are fixed-width strings**, `YYYY-MM-DD` and `HH:mm`, not
+  timestamps. A booking is a wall-clock fact about a dining room; storing it as an
+  instant would make the value depend on the machine's timezone. Fixed width also
+  makes lexicographic ordering chronological, which the queries rely on.
+- **PRAGMAs are set at boot** in `src/server/database.ts` — WAL, `foreign_keys = ON`
+  (SQLite ignores FKs by default), `busy_timeout`, `synchronous = NORMAL`. They are
+  per-connection, not stored in the file, so they must be applied on every start.
+- **The database path resolves against the project root**, not `process.cwd()`, so
+  launching the server from another directory cannot silently create a second empty
+  database.
 
 ## Conventions
 
@@ -146,16 +145,10 @@ sets `@page` margins and forces colour retention. Preserve these when touching l
 
 ## Security posture
 
-The target server is a **casino** back-office machine; the restaurant is a side
-business. It also runs XAMPP (Apache on 80/443, MariaDB on 3306) serving the casino's
-table-games accounting and a `turnos` app, so Eventario uses port 4000 to stay clear
-and is the lowest-priority workload on that box.
-
-**`C:\xampp1` is the live installation**, not `C:\xampp` (a 2024 archive). Eventario
-runs under **PM2** alongside the existing `turnos-backend`, not as its own Windows
-service — see `ecosystem.config.cjs`. Deliberately single-process `fork` mode:
-cluster workers would each open a connection pool against the database the casino
-floor depends on, for no benefit at this scale.
+Eventario runs on its **own machine inside the restaurant**, deliberately separate
+from the stakeholders' casino server — no shared data, no VPN, no dependency between
+sites. It is supervised by **PM2** (`ecosystem.config.cjs`), which mirrors how their
+other Node service is run.
 
 LAN-only deployment reached by IP, so **HTTP is unencrypted by design**. Consequences
 encoded in the app, which must move together if TLS is ever added:
@@ -164,8 +157,8 @@ encoded in the app, which must move together if TLS is ever added:
 
 Sessions are opaque random tokens in an httpOnly cookie; only the SHA-256 hash is
 stored. Passwords use Node's built-in `scrypt` — chosen over bcrypt/argon2 specifically
-because those are native addons needing a C++ toolchain, which the target Windows box
-does not have.
+because those are native addons needing a C++ toolchain. (`better-sqlite3` is also
+native, but ships prebuilt Windows binaries.)
 
 See `DEPLOYMENT.md` for the full posture, including what is deliberately not covered.
 

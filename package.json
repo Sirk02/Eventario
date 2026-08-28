@@ -23,10 +23,11 @@
     "db:seed": "tsx prisma/seed.ts",
     "bootstrap:admin": "tsx scripts/create-admin.ts",
     "clean": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\"",
-    "test:db": "RUN_DB_TESTS=1 vitest run src/server/concurrency.integration.test.ts"
+    "test:db": "RUN_DB_TESTS=1 vitest run src/server/concurrency.integration.test.ts",
+    "backup": "node scripts/backup.mjs"
   },
   "dependencies": {
-    "@prisma/adapter-mariadb": "^7.10.0",
+    "@prisma/adapter-better-sqlite3": "^7.10.0",
     "@prisma/client": "^7.10.0",
     "clsx": "^2.1.1",
     "cookie-parser": "^1.4.7",
@@ -35,7 +36,6 @@
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.0.0",
     "lucide-react": "^0.546.0",
-    "mariadb": "^3.5.3",
     "pino": "^9.5.0",
     "pino-http": "^10.3.0",
     "react": "^19.0.1",

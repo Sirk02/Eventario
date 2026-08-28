@@ -13,8 +13,8 @@ const envSchema = z.object({
   DATABASE_URL: z
     .string()
     .min(1, 'DATABASE_URL is required.')
-    .refine((v) => v.startsWith('mysql://'), {
-      message: 'DATABASE_URL must be a mysql:// connection string (MariaDB).',
+    .refine((v) => v.startsWith('file:'), {
+      message: 'DATABASE_URL must be a file: path to the SQLite database.',
     }),
 
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),

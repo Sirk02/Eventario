@@ -2,9 +2,10 @@ import 'dotenv/config';
 import { defineConfig, env } from 'prisma/config';
 
 /**
- * Prisma 7 moved the connection URL out of schema.prisma. The schema now declares
- * only the provider; the CLI reads credentials from here, and the runtime client
- * builds its own pool via the mssql driver adapter (see src/server/database.ts).
+ * Prisma 7 moved the connection URL out of schema.prisma. The schema declares only
+ * the provider; the CLI reads the database location from here, and the runtime client
+ * opens the same file through the better-sqlite3 driver adapter
+ * (see src/server/database.ts).
  */
 export default defineConfig({
   schema: 'prisma/schema.prisma',

@@ -9,9 +9,9 @@ import { isClockTime, isIsoDate } from '../time/time';
  */
 
 /**
- * SQL Server has no native ENUM type, so Prisma cannot generate one. The column is a
- * short string guarded by a CHECK constraint in the migration; this array is the
- * single source of truth that the constraint, the Prisma model and the UI all follow.
+ * SQLite has no ENUM type, so this is stored as TEXT guarded by a CHECK constraint in
+ * the migration. This array is the single source of truth that the constraint, the
+ * API and the UI all follow; schema-contract.test.ts fails if they drift apart.
  */
 export const EVENT_STATUSES = ['Reservado', 'Finalizado', 'Cancelado'] as const;
 export type EventStatus = (typeof EVENT_STATUSES)[number];

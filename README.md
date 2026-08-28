@@ -8,11 +8,11 @@ por usuario.
 
 ## Arranque rápido (desarrollo)
 
-Necesitás Node 20.11+ y una instancia de MariaDB o MySQL.
+Solo necesitás Node 20.11+. No hace falta ningún servidor de base de datos.
 
 ```bash
 npm install
-cp .env.example .env       # completá DATABASE_URL
+cp .env.example .env       # los valores por defecto ya funcionan
 npm run db:generate
 npm run db:deploy          # crea las tablas
 npm run db:seed            # crea los tres salones
@@ -33,6 +33,7 @@ redirigido. En producción, Express sirve las dos cosas desde un solo puerto.
 | `npm run lint` | Chequeo de tipos (servidor y web) |
 | `npm test` | Tests unitarios y de API (sin base de datos) |
 | `npm run test:db` | Tests de integración contra una base real |
+| `npm run backup` | Respaldo verificado y comprimido |
 | `npm run db:migrate` | Nueva migración en desarrollo |
 | `npm run db:deploy` | Aplica migraciones en producción |
 | `npm run bootstrap:admin` | Crea un administrador |
@@ -60,13 +61,13 @@ con PM2, respaldos programados y postura de seguridad.
 
 ## Notas técnicas
 
-- **Base de datos:** MariaDB vía Prisma 7 con el driver adapter `mariadb`.
-  (XAMPP la llama "MySQL", pero el motor es MariaDB; Prisma usa el mismo provider.)
+- **Base de datos:** SQLite vía Prisma 7 — un archivo, sin servidor que administrar.
+  Medido: 250.000 reservas ocupan 33 MB y la consulta de disponibilidad tarda 0,005 ms.
 - **Fechas y horas** se guardan como texto (`YYYY-MM-DD`, `HH:mm`), no como DATETIME:
   una reserva es un hecho de reloj de pared sobre un salón, y guardarla como instante
   la haría depender de la zona horaria del servidor.
 - **Contraseñas** con `scrypt` de la librería estándar de Node — sin dependencias
   nativas que compilar en Windows.
-- **Reservas** toman un `SELECT ... FOR UPDATE` sobre el rango salón+fecha, para que
-  dos personas reservando el mismo salón al mismo tiempo no puedan duplicar la reserva.
-  Verificado contra MariaDB real con `npm run test:db`.
+- **Reservas** se escriben dentro de una transacción; SQLite serializa las escrituras,
+  así que dos personas reservando el mismo salón al mismo tiempo no pueden duplicar la
+  reserva. Verificado con `npm run test:db`.

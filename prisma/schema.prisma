@@ -1,44 +1,39 @@
 // D'Leña Eventario — data model.
 //
-// Provider is `mysql`, targeting the MariaDB 10.4 instance that already runs on the
-// restaurant's server under XAMPP. MariaDB has native ENUM, so `Event.status` and
-// `User.role` are real enum columns rather than the CHECK-constrained strings a
-// SQL Server target would have needed.
+// Provider is `sqlite`: the restaurant runs one Express process on one machine with
+// no database server at all. That is the whole point — there is no service to start
+// in the right order, no config file that can silently point at the wrong data
+// directory, and nothing to corrupt on an unclean shutdown. The database is one file,
+// and backing it up is copying that file.
 //
-// Dates and times are stored as fixed-width strings (`YYYY-MM-DD`, `HH:mm`) rather
-// than DATE/TIME columns. A booking is a wall-clock fact about a dining room, not an
-// instant on a timeline: storing it as a timestamp would make the value depend on the
-// server's timezone and silently shift every booking if that ever changed. Fixed width
-// also means lexicographic ordering is chronological ordering, which the queries rely on.
+// Two consequences of SQLite worth knowing:
+//   1. No native ENUM. `Event.status` and `User.role` are TEXT columns guarded by
+//      CHECK constraints in the migration. The allowed values live in
+//      src/shared/contracts/*.contract.ts, and src/shared/domain/schema-contract-guard.ts
+//      fails compilation if the two drift apart.
+//   2. Writes serialise. That is a feature here: it is what makes the overbooking
+//      check safe without explicit row locks. See src/server/unit-of-work.ts.
 //
-// The database must be utf8mb4. Spanish text (Salón, Cumpleaños) corrupts under latin1,
-// which older XAMPP defaults still use — see DEPLOYMENT.md for the CREATE DATABASE.
+// Dates and times are fixed-width strings (`YYYY-MM-DD`, `HH:mm`), not timestamps.
+// A booking is a wall-clock fact about a dining room; storing it as an instant would
+// make the value depend on the machine's timezone. Fixed width also means
+// lexicographic ordering is chronological ordering, which the queries rely on.
 
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "mysql"
-}
-
-enum UserRole {
-  admin
-  staff
-}
-
-enum EventStatus {
-  Reservado
-  Finalizado
-  Cancelado
+  provider = "sqlite"
 }
 
 model User {
-  id           String   @id @default(uuid()) @db.VarChar(36)
-  username     String   @unique(map: "UQ_User_username") @db.VarChar(60)
-  displayName  String   @db.VarChar(120)
-  passwordHash String   @db.VarChar(255)
-  role         UserRole
+  id           String   @id @default(uuid())
+  username     String   @unique(map: "UQ_User_username")
+  displayName  String
+  passwordHash String
+  /// 'admin' | 'staff' — CHECK-constrained; SQLite has no enum type.
+  role         String
   active       Boolean  @default(true)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
@@ -51,11 +46,11 @@ model User {
 }
 
 /// Opaque server-side sessions. The cookie carries a random token; only its SHA-256
-/// hash is stored, so a leaked database dump cannot be replayed as a live login.
+/// hash is stored, so a copied database file cannot be replayed as a live login.
 model Session {
-  id        String   @id @default(uuid()) @db.VarChar(36)
-  tokenHash String   @unique(map: "UQ_Session_tokenHash") @db.VarChar(64)
-  userId    String   @db.VarChar(36)
+  id        String   @id @default(uuid())
+  tokenHash String   @unique(map: "UQ_Session_tokenHash")
+  userId    String
   expiresAt DateTime
   createdAt DateTime @default(now())
 
@@ -67,8 +62,8 @@ model Session {
 }
 
 model Room {
-  id       String  @id @default(uuid()) @db.VarChar(36)
-  name     String  @unique(map: "UQ_Room_name") @db.VarChar(80)
+  id       String  @id @default(uuid())
+  name     String  @unique(map: "UQ_Room_name")
   capacity Int
   /// Retired rooms are deactivated, never deleted, so historical events keep a room.
   active   Boolean @default(true)
@@ -82,31 +77,30 @@ model Room {
 }
 
 model Event {
-  id           String      @id @default(uuid()) @db.VarChar(36)
-  title        String      @db.VarChar(120)
-  roomId       String      @db.VarChar(36)
+  id     String @id @default(uuid())
+  title  String
+  roomId String
   /// `YYYY-MM-DD` in the restaurant's local calendar.
-  date         String      @db.Char(10)
+  date      String
   /// `HH:mm`, 24-hour wall clock.
-  startTime    String      @db.Char(5)
-  endTime      String      @db.Char(5)
-  pax          Int
-  status       EventStatus
-  specialNotes String      @default("") @db.VarChar(2000)
-  cancelReason String      @default("") @db.VarChar(500)
+  startTime String
+  endTime   String
+  pax       Int
+  /// 'Reservado' | 'Finalizado' | 'Cancelado' — CHECK-constrained.
+  status       String
+  specialNotes String @default("")
+  cancelReason String @default("")
 
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
-  createdById String?  @db.VarChar(36)
-  updatedById String?  @db.VarChar(36)
+  createdById String?
+  updatedById String?
 
   room      Room  @relation(fields: [roomId], references: [id])
   createdBy User? @relation("EventCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   updatedBy User? @relation("EventUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
 
-  /// The overbooking check always filters by room and date, in that order. This index
-  /// turns it into a range scan over a handful of rows instead of a full table scan,
-  /// and keeps the SERIALIZABLE gap lock narrow.
+  /// The overbooking check always filters by room and date, in that order.
   @@index([roomId, date], map: "IX_Event_roomId_date")
   /// Serves the calendar's month query and the kitchen report's single day.
   @@index([date], map: "IX_Event_date")

@@ -22,16 +22,16 @@ type UserRow = {
   username: string;
   displayName: string;
   passwordHash: string;
-  role: UserRole;
+  role: string;
   active: boolean;
 };
 
 /**
- * No cast: `role` is a native MariaDB ENUM, so Prisma already returns the exact union
- * the contract declares. `schema-contract-guard.ts` fails compilation if they diverge.
+ * SQLite has no enum type, so `role` arrives as a plain string. The CHECK constraint
+ * in the migration is what makes this assertion safe.
  */
 function toUserRecord(row: UserRow): UserRecord {
-  return row;
+  return { ...row, role: row.role as UserRole };
 }
 
 export class PrismaUserRepository implements UserRepository {

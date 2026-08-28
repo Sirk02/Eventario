@@ -1,32 +1,12 @@
 # Despliegue — D'Leña Eventario
 
-Guía para instalar el sistema en el servidor Windows del restaurante, que ya corre
-XAMPP (Apache + MariaDB) para otros sitios. La aplicación se accede por IP desde la
-red local.
+El sistema corre en **una sola computadora dentro del restaurante**, independiente del
+servidor del casino. No hay servidor de base de datos: la base es un archivo SQLite que
+maneja la propia aplicación.
 
----
-
-## 0. Lo que ya hay en ese servidor
-
-Verificado con `scripts/check-server.ps1`:
-
-| Componente | Estado | Puerto |
-|---|---|---|
-| Apache 2.4 (XAMPP) | servicio de Windows, automático | 80, 443 |
-| MariaDB 10.4.32 (XAMPP) | servicio de Windows `mysql`, automático | 3306 |
-| Node.js | v22.17.0 | — |
-| PM2 | corriendo, gestiona `turnos-backend` | 3001 |
-| Instalación viva | **`C:\xampp1`** (no `C:\xampp`, que es un archivo de 2024) | — |
-| SQL Server | no existe en esta máquina | — |
-| Puerto 4000 | libre | — |
-
-Eventario usa el 4000, así que no choca con Apache ni con MariaDB.
-
-> **Sobre "MySQL" y MariaDB.** XAMPP dice "MySQL" en el panel, la carpeta es
-> `C:\xampp\mysql\` y el binario es `mysql.exe`, pero el motor es **MariaDB** desde
-> hace años: `mysql.exe --version` responde `Distrib 10.4.25-MariaDB`. Para Prisma da
-> igual — usa el provider `mysql` para ambos — pero conviene saberlo al buscar
-> documentación o herramientas.
+Eso es deliberado. Menos piezas que arrancar en orden, ningún servicio que registrar,
+ningún archivo de configuración que pueda apuntar al directorio equivocado, y nada que
+se corrompa por un apagado sucio. El respaldo es copiar un archivo.
 
 ---
 
@@ -34,79 +14,54 @@ Eventario usa el 4000, así que no choca con Apache ni con MariaDB.
 
 | Componente | Versión | Nota |
 |---|---|---|
-| Node.js | 20.11+ | Ya instalado (v22.17.0) |
-| MariaDB | 10.2.1+ | Ya instalado con XAMPP (10.4.25) |
-| PM2 | ya instalado | Ya gestiona `turnos-backend`; Eventario usa el mismo |
+| Windows | 10 u 11 | Cualquier PC razonable; una mini-PC alcanza de sobra |
+| Node.js | 20.11 o superior | [nodejs.org](https://nodejs.org) — instalar la versión LTS |
+| Espacio en disco | ~2 GB | La base crece unos 30 MB cada 250.000 reservas |
 
----
+No hace falta MariaDB, MySQL, XAMPP ni SQL Server.
 
-## 2. Preparar la base de datos
-
-### La instalación viva es `C:\xampp1`
-
-Esta máquina tiene dos instalaciones de XAMPP. La que sirve al casino es
-**`C:\xampp1`**; `C:\xampp` contiene datos de agosto de 2024 y no debe tocarse.
-Confirmalo en cualquier momento con:
+La computadora conviene que tenga IP fija (o reserva DHCP en el router) para que la
+dirección no cambie, y de ser posible un UPS.
 
 ```powershell
-Get-CimInstance Win32_Service -Filter "Name='mysql'" | Select-Object PathName
-```
-
-Debe decir `C:\xampp1\mysql\bin\mysqld.exe --defaults-file=c:\xampp1\mysql\bin\my.ini`.
-
-> **Nunca arranques `mysqld` a mano sin `--defaults-file`.** En agosto de 2026 eso
-> levantó el servidor sobre los datos de 2024 y costó varias horas de diagnóstico.
-> Usá siempre el servicio: `Restart-Service mysql`.
-
-### Crear la base y el usuario
-
-Abrí phpMyAdmin (`http://localhost/phpmyadmin`) o la consola
-`C:\xampp1\mysql\bin\mysql.exe -u root -p` y ejecutá esto **una sola vez**:
-
-```sql
-CREATE DATABASE eventario
-  CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-
-CREATE USER 'eventario_app'@'localhost'
-  IDENTIFIED BY 'PONE_AQUI_UNA_CONTRASEÑA_LARGA';
-
-GRANT ALL PRIVILEGES ON eventario.* TO 'eventario_app'@'localhost';
-FLUSH PRIVILEGES;
-```
-
-Dos cosas que importan:
-
-- **`utf8mb4` no es opcional.** XAMPP viejo usa `latin1` por defecto, y bajo esa
-  codificación "Salón" y "Cumpleaños" se guardan corruptos sin arreglo posterior.
-- **No uses `root`.** Ese usuario solo alcanza la base `eventario`; si la aplicación
-  se ve comprometida, las bases de los otros sitios quedan fuera de alcance.
-
-Probá la conexión antes de seguir:
-
-```powershell
-C:\xampp1\mysql\bin\mysql.exe -u eventario_app -p -D eventario -e "SELECT 1;"
+node --version    # debe imprimir v20.x o superior
 ```
 
 ---
 
-## 3. Instalar la aplicación
+## 2. Instalar
+
+Copiá el código a `C:\Apps\Eventario` (con `git clone` o descargando el ZIP), y desde
+esa carpeta:
 
 ```powershell
-# Copiá el código a, por ejemplo, C:\Apps\Eventario
 cd C:\Apps\Eventario
-
-npm ci                # instalación completa, incluidas dependencias de desarrollo
-npm run db:generate   # genera el cliente Prisma
+npm.cmd ci
 ```
 
-> **Instalación completa, no `--omit=dev`.** `db:deploy` y `db:generate` usan el CLI
-> de Prisma, y `db:seed` y `bootstrap:admin` corren con `tsx`. Todas son dependencias
-> de desarrollo, y cada actualización con cambios de esquema las vuelve a necesitar.
+> En PowerShell usá `npm.cmd` en lugar de `npm`: la directiva de ejecución de scripts
+> bloquea el envoltorio `npm.ps1`. Desde `cmd` funciona `npm` a secas.
 
-Creá `.env` copiando `.env.example` y completá `DATABASE_URL`:
+`npm ci` compila una dependencia nativa (`better-sqlite3`), que normalmente se descarga
+ya compilada para Windows. Si fallara pidiendo un compilador de C++, instalá las
+herramientas con `npm.cmd install --global windows-build-tools` o instalá
+"Desktop development with C++" desde el instalador de Visual Studio.
+
+---
+
+## 3. Configurar
+
+```powershell
+Copy-Item .env.example .env
+notepad .env
+```
+
+Para una instalación estándar no hace falta cambiar nada — los valores por defecto ya
+apuntan la base a `./prisma/data/eventario.db` dentro de la carpeta de la aplicación.
+Revisá que diga:
 
 ```
-DATABASE_URL="mysql://eventario_app:LA_QUE_PUSISTE@localhost:3306/eventario"
+DATABASE_URL="file:./prisma/data/eventario.db"
 NODE_ENV="production"
 PORT="4000"
 HOST="0.0.0.0"
@@ -115,65 +70,76 @@ COOKIE_SECURE="false"
 LOG_LEVEL="info"
 ```
 
-Si la contraseña tiene `@ : / ? #`, codificala en porcentaje (`@` pasa a `%40`).
+La ruta se resuelve contra la carpeta del proyecto, no contra el directorio desde el
+que se ejecute el proceso, así que arrancar la aplicación desde otro lado no crea una
+segunda base vacía por accidente.
 
 ---
 
-## 4. Crear las tablas y el primer usuario
+## 4. Crear la base, los salones y el primer usuario
 
 ```powershell
-npm run db:deploy        # aplica las migraciones
-npm run db:seed          # crea los tres salones
-npm run bootstrap:admin  # crea el administrador (te pide usuario y contraseña)
+npm.cmd run db:generate
+npm.cmd run db:deploy
+npm.cmd run db:seed
+npm.cmd run bootstrap:admin
 ```
 
-`bootstrap:admin` es interactivo a propósito: no existe ninguna cuenta por defecto.
+- `db:deploy` crea las tablas y las restricciones.
+- `db:seed` crea los tres salones (El Cedro 30, Encinos 40, El Roble 20). Es
+  idempotente: correrlo dos veces no duplica nada.
+- `bootstrap:admin` es interactivo y pide usuario, nombre y contraseña (mínimo 12
+  caracteres). **No existe ninguna cuenta por defecto**: una contraseña conocida
+  escrita en el repositorio es la forma más común en que un sistema interno se
+  compromete.
+
 Para instalación desatendida acepta variables de entorno:
 
 ```powershell
-$env:ADMIN_USERNAME='gerente'
-$env:ADMIN_DISPLAY_NAME='Gerente'
-$env:ADMIN_PASSWORD='...'
-npm run bootstrap:admin
+$env:ADMIN_USERNAME='gerente'; $env:ADMIN_DISPLAY_NAME='Gerente'; $env:ADMIN_PASSWORD='...'
+npm.cmd run bootstrap:admin
 ```
-
-> `db:deploy` no necesita permisos para crear bases. Si alguna vez corrés
-> `npm run db:migrate` (solo en desarrollo), Prisma pide una *shadow database* y el
-> usuario `eventario_app` no puede crearla — usá root para eso o dejá `migrate dev`
-> para tu máquina de desarrollo.
 
 ---
 
 ## 5. Compilar y arrancar con PM2
 
 ```powershell
-npm run build
+npm.cmd install --global pm2
+npm.cmd run build
 pm2.cmd start ecosystem.config.cjs
 pm2.cmd save
 ```
 
-`pm2 save` es obligatorio: la tarea programada **PM2 Resurrect** restaura lo que haya
-guardado, así que sin ese paso Eventario no vuelve después de un reinicio.
+`pm2 save` **no es opcional**: es lo que permite que la aplicación vuelva sola después
+de un reinicio.
+
+Para que PM2 arranque con Windows, registrá una tarea programada (PowerShell **como
+administrador**):
+
+```powershell
+$action = New-ScheduledTaskAction -Execute "$env:APPDATA\npm\pm2.cmd" -Argument "resurrect"
+$trigger = New-ScheduledTaskTrigger -AtStartup
+$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType S4U -RunLevel Highest
+Register-ScheduledTask -TaskName "PM2 Resurrect" -Action $action -Trigger $trigger -Principal $principal
+```
+
+Verificar:
 
 ```powershell
 pm2.cmd list
-pm2.cmd logs eventario --lines 20 --nostream
 curl http://localhost:4000/api/health
 ```
-
-`ecosystem.config.cjs` corre un solo proceso en modo `fork` — nada de cluster, que
-solo multiplicaría conexiones contra la misma MariaDB que atiende al casino. Incluye
-backoff exponencial y un tope de reintentos, para que una base caída no produzca miles
-de reinicios como le pasó a `turnos-backend`.
 
 Operación diaria:
 
 ```powershell
 pm2.cmd restart eventario
-pm2.cmd stop eventario
 pm2.cmd logs eventario
 pm2.cmd monit
 ```
+
+---
 
 ## 6. Abrir el puerto en el firewall
 
@@ -185,151 +151,103 @@ New-NetFirewallRule -DisplayName "Eventario (HTTP 4000)" `
 
 `-Profile Domain,Private` deja fuera las redes públicas a propósito.
 
-La IP del servidor es `192.168.1.254`, así que desde cualquier equipo de la red:
+Averiguá la IP con `ipconfig` y probá desde cualquier equipo del restaurante:
 
 ```
-http://192.168.1.254:4000
+http://192.168.x.x:4000
 ```
-
-Conviene fijar esa IP (reserva DHCP o IP estática) para que no cambie.
 
 ---
 
-## 7. Programar el respaldo
+## 7. Respaldos
 
-`scripts\backup-databases.ps1` respalda **todas** las bases del servidor, no solo
-`eventario`: las del casino, `turnosdb`, `phpmyadmin` y la propia `eventario`. Además
-exporta usuarios y permisos como SQL reejecutable — precisamente lo que faltó el
-27/08/2026, cuando `aria_chk` descartó todas las filas de `mysql.db` al "reparar" y
-los permisos tuvieron que reconstruirse a mano.
-
-Probalo primero a mano:
+**Esto es lo más importante de toda la guía.** Todas las reservas viven en un archivo,
+en un disco, en una computadora. Si ese disco falla y no hay copia en otro lado, se
+pierde todo.
 
 ```powershell
 cd C:\Apps\Eventario
-.\scripts\backup-databases.ps1 -DbPassword "TU_PASSWORD_ROOT" -OffsitePath "\\NAS\respaldos\mariadb"
+npm.cmd run backup -- --offsite "D:\respaldos"
 ```
 
-Revisá que termine con `Backup completed successfully` y que el `.zip` contenga un
-archivo por base más `00-users-and-grants.sql`.
+El script usa `VACUUM INTO`, que toma una copia consistente **con la aplicación
+funcionando** — no hay que detener nada. Después verifica la copia con
+`integrity_check`, la comprime, y solo entonces borra las que superan los 30 días.
 
-Después programalo (PowerShell **como administrador**):
-
-```powershell
-$action  = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -File "C:\Apps\Eventario\scripts\backup-databases.ps1" -DbPassword "TU_PASSWORD_ROOT" -OffsitePath "\\NAS\respaldos\mariadb"'
-```
+Programalo a diario (PowerShell **como administrador**). Poné `--offsite` apuntando a
+una carpeta sincronizada (OneDrive, Google Drive) o a un disco de red:
 
 ```powershell
+$action  = New-ScheduledTaskAction -Execute "node.exe" -Argument "scripts\backup.mjs --offsite `"D:\respaldos`"" -WorkingDirectory "C:\Apps\Eventario"
 $trigger = New-ScheduledTaskTrigger -Daily -At 4am
+Register-ScheduledTask -TaskName "Eventario Backup" -Action $action -Trigger $trigger -User "SYSTEM" -RunLevel Highest
 ```
 
-```powershell
-Register-ScheduledTask -TaskName "MariaDB Backup" -Action $action -Trigger $trigger -User "SYSTEM" -RunLevel Highest
-```
-
-El script devuelve un código de salida distinto de cero si algo falla, así que el
-Programador de tareas muestra el error en "Resultado de la última ejecución" en lugar
-de informar éxito silenciosamente. **Revisá esa columna de vez en cuando** — un
-respaldo que falla sin que nadie mire es peor que no tener respaldo, porque genera
+**Revisá de vez en cuando la columna "Resultado de la última ejecución"** en el
+Programador de tareas. El script devuelve un código distinto de cero si algo falla, y
+un respaldo que falla sin que nadie mire es peor que no tener respaldo, porque genera
 confianza injustificada.
 
 ### Restaurar
 
-Una base concreta:
-
 ```powershell
-C:\xampp1\mysql\bin\mysql.exe -u root -p datamesas < datamesas.sql
+pm2.cmd stop eventario
+# Descomprimí el .gz y reemplazá el archivo de la base:
+Copy-Item "D:\respaldos\eventario-2026-08-28T04-00-00.db" C:\Apps\Eventario\prisma\data\eventario.db -Force
+pm2.cmd start eventario
 ```
 
-Usuarios y permisos:
+**Probá una restauración al menos una vez.** Un respaldo que nunca se restauró es una
+suposición, no un respaldo.
 
-```powershell
-C:\xampp1\mysql\bin\mysql.exe -u root -p < 00-users-and-grants.sql
-```
-
-**Probá una restauración al menos una vez**, sobre una base de prueba. Un respaldo que
-nunca se restauró es una suposición, no un respaldo:
-
-```powershell
-C:\xampp1\mysql\bin\mysql.exe -u root -p -e "CREATE DATABASE prueba_restore CHARACTER SET utf8mb4;"
-C:\xampp1\mysql\bin\mysql.exe -u root -p prueba_restore < eventario.sql
-```
-
-**Copiá los respaldos fuera del servidor.** Un respaldo en el mismo disco que la base
-no protege contra la falla de ese disco — usá `-OffsitePath`.
+---
 
 ## 8. Actualizar
 
 ```powershell
 cd C:\Apps\Eventario
+npm.cmd run backup            # siempre antes de actualizar
 pm2.cmd stop eventario
-
 git pull
-npm ci
-npm run db:deploy
-npm run build
-
+npm.cmd ci
+npm.cmd run db:deploy
+npm.cmd run build
 pm2.cmd restart eventario
 ```
 
 ---
 
-## Herramientas para mirar la base
-
-Cualquier cliente de MySQL/MariaDB sirve. **MySQL Workbench funciona** aunque el motor
-sea MariaDB: muestra un aviso de "versión no estándar" al conectar, se descarta y el
-uso diario (consultas, ver y editar datos, exportar) anda bien. Las secciones de
-administración de servidor y el modelado visual sí pueden fallar, porque Oracle dejó
-de dar soporte oficial a MariaDB.
-
-Alternativas: **phpMyAdmin** ya viene con XAMPP en `http://localhost/phpmyadmin`, y
-**HeidiSQL** es un cliente de Windows liviano hecho específicamente para MariaDB.
-
-> **Mirá, pero no escribas.** La regla de los 30 minutos de limpieza se aplica en la
-> aplicación, no en la base. Las restricciones `CHECK` frenan datos con forma inválida,
-> pero un `INSERT` hecho a mano desde Workbench o phpMyAdmin **sí puede crear un
-> empalme que la aplicación habría rechazado**. Para consultar, cualquier herramienta;
-> para modificar reservas, siempre la aplicación.
-
----
-
-## Postura de seguridad — qué está cubierto y qué no
+## Postura de seguridad
 
 **Cubierto:**
 
-- Contraseñas con scrypt (memory-hard, salt por usuario, parámetros versionados).
+- Contraseñas con scrypt (memory-hard, salt por usuario, parámetros versionados en
+  cada hash para poder subir el costo sin invalidar las existentes).
 - Sesiones opacas en cookie `httpOnly` + `SameSite=Strict`; en la base solo se guarda
-  el hash SHA-256 del token, así que un respaldo robado no da sesiones utilizables.
+  el hash SHA-256 del token, así que una copia robada del archivo no da sesiones
+  utilizables.
 - Roles admin/staff aplicados en el servidor, no solo escondiendo botones.
 - Límite de 10 intentos de login fallidos cada 15 minutos por IP.
+- El login no distingue entre "usuario inexistente" y "contraseña incorrecta", ni en el
+  mensaje ni en el tiempo de respuesta.
 - Validación de toda entrada con Zod, y restricciones `CHECK` en la base como última
   línea (formato de fecha y hora, fin posterior al inicio, motivo de cancelación).
 - Cabeceras de seguridad vía Helmet (CSP, `nosniff`, `frame-ancestors 'none'`).
-- El login no distingue entre "usuario inexistente" y "contraseña incorrecta", ni en el
-  mensaje ni en el tiempo de respuesta.
-- Las reservas toman un `SELECT ... FOR UPDATE` sobre el rango salón+fecha, de modo que
-  dos personas reservando el mismo salón al mismo tiempo no pueden duplicar la reserva.
-  Verificado contra MariaDB 10.4 (`npm run test:db`).
+- Las reservas se escriben dentro de una transacción; SQLite serializa las escrituras,
+  así que dos personas reservando el mismo salón al mismo tiempo no pueden duplicar la
+  reserva. Verificado con `npm run test:db`.
 
 **No cubierto — decisiones conscientes:**
 
-- **El tráfico HTTP viaja sin cifrar por la red local.** Se accede por IP, así que no
-  hay certificado. Es aceptable en una LAN de confianza y es la razón de
+- **El tráfico HTTP viaja sin cifrar por la red del restaurante.** Se accede por IP, así
+  que no hay certificado. Es aceptable en una LAN de confianza y es la razón de
   `COOKIE_SECURE=false`, `hsts` desactivado y `upgradeInsecureRequests: null` en la CSP.
   Las tres cosas se mueven juntas si algún día se agrega TLS.
+  **Nunca expongas este puerto a internet así.**
 - **No hay 2FA.** Con pocos usuarios en una red cerrada, no compensa la fricción.
-- **`npm audit` reporta 3 vulnerabilidades altas** en `deepmerge-ts`, dependencia del
-  CLI de Prisma. Se explotan al parsear un archivo de configuración, lo que exige poder
-  escribir archivos en el servidor; no están en el camino de una petición HTTP.
-
-**Fuera del alcance de este proyecto, pero conviene saberlo:**
-
-- XAMPP está documentado por sus propios autores como entorno de **desarrollo**, no de
-  producción: por defecto trae el root de MariaDB sin contraseña, phpMyAdmin accesible
-  y listados de directorio activos. El servidor está detrás de NAT (IP pública
-  `45.5.117.7`, distinta de la local), así que no está expuesto directamente a
-  internet, pero conviene confirmar en el router que no haya redirección de puertos
-  hacia el 80/443 de esa máquina.
+- **El archivo de la base no está cifrado.** Cualquiera con acceso al disco puede
+  leerlo. Las contraseñas están hasheadas, pero las reservas no. Si eso importa, hay
+  que cifrar el disco con BitLocker.
 
 ---
 
@@ -337,14 +255,17 @@ Alternativas: **phpMyAdmin** ya viene con XAMPP en `http://localhost/phpmyadmin`
 
 | Síntoma | Dónde mirar |
 |---|---|
-| No arranca | `pm2 logs eventario`; casi siempre es `DATABASE_URL` |
-| "Cannot reach MariaDB" | ¿Está corriendo MariaDB en el panel de XAMPP? ¿Puerto 3306? |
-| Acentos rotos ("Salón") | La base no es utf8mb4; hay que recrearla y recargar |
+| No arranca | `pm2 logs eventario`; suele ser `DATABASE_URL` o permisos sobre el archivo |
+| "Cannot open the database" | ¿Existe `prisma\data\`? ¿Tiene permiso de escritura el usuario de PM2? |
 | No se puede entrar desde otra PC | Regla de firewall; `HOST` debe ser `0.0.0.0` |
 | La sesión se cierra sola | `SESSION_TTL_HOURS`; `COOKIE_SECURE` debe ser `false` en HTTP |
 | Cambios no aparecen tras actualizar | ¿Corriste `npm run build` y `pm2 restart eventario`? |
+| No vuelve tras reiniciar | ¿Corriste `pm2 save`? ¿Existe la tarea "PM2 Resurrect"? |
 
-```powershell
-pm2.cmd logs eventario
-pm2.cmd restart eventario
-```
+---
+
+## Nota sobre `scripts/backup-databases.ps1`
+
+Ese script **no es para esta instalación**. Respalda el MariaDB del servidor del
+casino (bases del casino, `turnosdb`, `phpmyadmin`) y se conserva acá porque se escribió
+durante este proyecto. Eventario usa `npm run backup`.

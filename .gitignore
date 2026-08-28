@@ -3,10 +3,14 @@ dist/
 build/
 coverage/
 logs/
+backups/
+
+# The SQLite database and its WAL sidecars are runtime state, never committed.
+prisma/data/
 *.log
 .DS_Store
 
-# Secrets: DATABASE_URL contains the SQL Server password.
+# Secrets: .env may carry credentials and machine-specific paths.
 .env*
 !.env.example
 

@@ -17,13 +17,12 @@ module.exports = {
       cwd: 'C:\\Apps\\Eventario',
 
       /**
-       * Single process, deliberately.
+       * Single process, and with SQLite this is not merely a preference.
        *
-       * Cluster mode would fork N workers, each opening its own MariaDB connection
-       * pool, multiplying connections against a database that also serves the casino
-       * floor. A restaurant booking system for a handful of staff is nowhere near a
-       * single process's capacity, and more concurrent writers would only increase
-       * lock contention on the booking transaction.
+       * Two Node processes opening the same SQLite file would each hold their own
+       * connection, and the booking guarantee depends on one writer at a time within
+       * one process. Cluster mode would break the overbooking check. It would also
+       * gain nothing: a handful of staff is nowhere near one process's capacity.
        */
       exec_mode: 'fork',
       instances: 1,
@@ -31,9 +30,10 @@ module.exports = {
       autorestart: true,
 
       /**
-       * Crash-loop protection. turnos-backend accumulated 6,662 restarts hammering a
-       * database that was down; without a backoff, a failed dependency turns into
-       * thousands of pointless restarts and a log file nobody can read.
+       * Crash-loop protection. A sibling service on another machine accumulated
+       * 6,662 restarts hammering a database that was down; without a backoff, a
+       * failed dependency becomes thousands of pointless restarts and a log nobody
+       * can read.
        *
        * Delay grows exponentially from 1s, and if the process cannot stay up for 30s
        * it gives up after 10 attempts rather than spinning forever. A stopped service

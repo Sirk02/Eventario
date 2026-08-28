@@ -24,9 +24,8 @@ import type { IsoDate } from '@shared/time/time';
  * In-memory implementations of every storage port, for tests.
  *
  * These exist because the application layer depends on interfaces rather than on
- * Prisma: the full HTTP stack — routing, validation, auth, error translation — can
- * be exercised with no SQL Server anywhere, which keeps the suite fast and runnable
- * on a developer machine that has never connected to the restaurant's database.
+ * Prisma: the full HTTP stack — routing, validation, auth, error translation — can be
+ * exercised with no database at all, which keeps the suite fast and runnable anywhere.
  *
  * They are deliberately naive. They are not a second implementation to maintain;
  * they are the smallest thing that satisfies the contract.
@@ -50,16 +49,7 @@ export class InMemoryEventRepository implements EventRepository {
       .sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime));
   }
 
-  /**
-   * `forUpdate` is accepted and ignored: a Map cannot take a row lock. Tests that
-   * need to prove the locking behaviour run against a real database, in
-   * src/server/concurrency.integration.test.ts.
-   */
-  async findOccupyingRoomOnDate(
-    roomId: string,
-    date: IsoDate,
-    _options?: { readonly forUpdate?: boolean },
-  ): Promise<SchedulableEvent[]> {
+  async findOccupyingRoomOnDate(roomId: string, date: IsoDate): Promise<SchedulableEvent[]> {
     return [...this.rows.values()]
       .filter((e) => e.roomId === roomId && e.date === date && e.status !== 'Cancelado')
       .map((e) => ({
@@ -232,10 +222,9 @@ export class InMemorySessionRepository implements SessionRepository {
 /**
  * Runs the callback directly with no isolation.
  *
- * Honest about its limits: this cannot reproduce the concurrent double-booking race
- * that SERIALIZABLE exists to prevent, so those tests verify the rule, not the lock.
- * Proving the locking behaviour needs a real SQL Server and belongs in an integration
- * suite run against one.
+ * Honest about its limits: a Map cannot reproduce a write conflict, so these tests
+ * verify the scheduling rule, not the transactional guarantee behind it. That is
+ * proved against a real database in src/server/concurrency.integration.test.ts.
  */
 export class InMemoryUnitOfWork implements UnitOfWork {
   constructor(readonly repositories: RepositoryContext) {}

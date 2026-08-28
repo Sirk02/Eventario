@@ -14,8 +14,10 @@ import { unitOfWork } from './unit-of-work';
  * Composition root: the one place concrete implementations are chosen and wired.
  *
  * Every module below depends on interfaces, so this file is the only thing that
- * knows the app talks to SQL Server. Swapping storage, or standing a module up in a
- * test with fakes, means changing wiring here rather than editing the modules.
+ * knows which database the app talks to. Swapping storage, or standing a module up in
+ * a test with fakes, means changing wiring here rather than editing the modules —
+ * which is how this project moved from SQL Server to MariaDB to SQLite without any
+ * service, route or component changing.
  */
 export interface Container {
   readonly events: EventService;

@@ -12,15 +12,18 @@ function buildContext(db: PrismaTransactionClient): RepositoryContext {
   };
 }
 
-/**
- * Prisma error code for "write conflict or deadlock". InnoDB resolves a deadlock by
- * killing one transaction; the victim is arbitrary and the condition is transient.
- */
+/** Prisma's write-conflict code, plus SQLite's own busy/locked signals. */
 const WRITE_CONFLICT = 'P2034';
 const MAX_ATTEMPTS = 3;
 
 function isTransientConflict(err: unknown): boolean {
-  return err instanceof Prisma.PrismaClientKnownRequestError && err.code === WRITE_CONFLICT;
+  if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === WRITE_CONFLICT) {
+    return true;
+  }
+  // better-sqlite3 surfaces contention as SQLITE_BUSY / SQLITE_LOCKED. Both mean
+  // "try again", not "this is wrong".
+  const message = err instanceof Error ? err.message : String(err);
+  return /SQLITE_BUSY|SQLITE_LOCKED|database is locked/i.test(message);
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -28,18 +31,28 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /**
  * Prisma-backed unit of work.
  *
- * Runs at InnoDB's default REPEATABLE READ rather than SERIALIZABLE. That is a
- * deliberate correction: on InnoDB, SERIALIZABLE silently promotes every plain SELECT
- * to a locking read taking shared next-key locks, so two transactions inserting into
- * the same index gap deadlock each other. Measured against MariaDB 10.4, that failed
- * eight of ten *non-overlapping* bookings — a rule meant to prevent double-booking was
- * instead breaking unrelated ones.
+ * ## Why booking is safe without explicit row locks
  *
- * Correctness now comes from an explicit `SELECT ... FOR UPDATE` over the one
- * room-and-date range being booked, which locks exactly the rows and gap that matter.
+ * Booking is read-then-write: check for conflicts, then insert. Two staff members
+ * saving the same slot simultaneously must not both read "free" and both insert.
  *
- * The retry is a safety net, not the mechanism: InnoDB can still pick a deadlock
- * victim under unusual interleavings, and that condition is transient by definition.
+ * On SQLite that is guaranteed by the engine rather than by us. There is exactly one
+ * writer at a time, and a transaction sees a stable snapshot for its whole duration:
+ * a second transaction cannot commit a conflicting booking between our read and our
+ * write. If it tries, SQLite returns SQLITE_BUSY and the retry below re-runs the
+ * whole use case — including the conflict check — against the newly committed state.
+ *
+ * ## What would have to change on a client/server database
+ *
+ * PostgreSQL, MySQL and SQL Server all allow genuinely concurrent writers, so the
+ * check would need an explicit `SELECT ... FOR UPDATE` over the room-and-date range
+ * to hold the gap until commit. An earlier MariaDB version of this code did exactly
+ * that. Do **not** substitute a blanket SERIALIZABLE isolation level: on InnoDB that
+ * promotes every plain SELECT to a locking read and deadlocks unrelated bookings —
+ * measured at eight failures in ten non-overlapping inserts.
+ *
+ * src/server/concurrency.integration.test.ts proves the current behaviour against a
+ * real database rather than asserting it.
  */
 export class PrismaUnitOfWork implements UnitOfWork {
   readonly repositories: RepositoryContext = buildContext(prisma);
@@ -55,8 +68,7 @@ export class PrismaUnitOfWork implements UnitOfWork {
 
         lastError = err;
         if (attempt < MAX_ATTEMPTS) {
-          // Brief jittered backoff so two retrying transactions do not collide again
-          // in lockstep.
+          // Jittered backoff so two retrying transactions do not collide in lockstep.
           const backoff = attempt * 25 + Math.random() * 25;
           logger.warn({ attempt }, 'Write conflict; retrying transaction');
           await sleep(backoff);
